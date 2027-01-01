@@ -5,7 +5,7 @@ import { makeButton } from '../ui/Button';
 import { BuildPanel, type BuildSelection, PANEL_TOP } from '../ui/BuildPanel';
 import { HeroPanel, HERO_PANEL_TOP, type HeroCommand } from '../ui/HeroPanel';
 import { ArrivalPrompt, ARRIVAL_TOP, ARRIVAL_BOTTOM } from '../ui/ArrivalPrompt';
-import { getStructure, STRONGHOLD_ID } from '../data/structures';
+import { getStructure } from '../data/structures';
 import {
   clearObstacle,
   type FortressState,
@@ -692,9 +692,7 @@ export class FortressScene extends BaseScene {
         changed = clearObstacle(this.state, this.terrain, col, row);
         if (changed) this.terrainView.eraseCell(col, row);
       } else if (this.selection.mode === 'remove') {
-        // The stronghold is what a run is about: it stays until the run is over.
-        const isHold = getCell(this.state, col, row)?.structureId === STRONGHOLD_ID;
-        changed = !(isHold && this.raid.isActive()) && removeStructure(this.state, col, row);
+        changed = removeStructure(this.state, col, row);
       }
       if (changed) {
         this.structuresChanged();
