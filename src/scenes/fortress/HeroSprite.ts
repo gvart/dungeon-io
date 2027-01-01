@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { COLORS, FONT_FAMILY, HEX, TEX } from '../../ui/theme';
 import type { Hero } from '../../systems/hero';
 import type { TaskKind } from '../../systems/task';
+import { HealthBar } from './HealthBar';
 
 /**
  * Short ASCII glyph shown under a working hero. Plain letters so they render in
@@ -39,6 +40,7 @@ export class HeroSprite extends Phaser.GameObjects.Container {
   private readonly pawn?: Phaser.GameObjects.Sprite;
   private hop?: Phaser.Tweens.Tween;
   readonly heroId: string;
+  private readonly health: HealthBar;
   private lastX = 0;
   private moving = false;
 
@@ -87,6 +89,9 @@ export class HeroSprite extends Phaser.GameObjects.Container {
       .setOrigin(0.5);
     this.add(this.glyph);
 
+    this.health = new HealthBar(scene, -radius - 14, HEX.heroHealth).setVisible(false);
+    this.add(this.health);
+
     this.setDepth(15);
     scene.add.existing(this);
   }
@@ -104,6 +109,15 @@ export class HeroSprite extends Phaser.GameObjects.Container {
       repeat: -1,
       ease: 'Sine.inOut',
     });
+  }
+
+  /** Show health during a raid (0 = fallen), or `null` outside of one. */
+  setHealth(share: number | null): void {
+    const fallen = share === 0;
+    this.health.setVisible(share !== null && !fallen);
+    if (share !== null) this.health.setShare(share);
+    this.setAlpha(fallen ? 0.45 : 1);
+    this.pawn?.setAngle(fallen ? 90 : 0);
   }
 
   /** Move the pawn to a pixel position and refresh its hop/facing/selection. */

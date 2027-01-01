@@ -52,7 +52,9 @@ export class Chip extends Phaser.GameObjects.Container {
 
     this.setSize(this.chipW, this.chipH);
     this.setInteractive({
-      hitArea: new Phaser.Geom.Rectangle(-this.chipW / 2, -this.chipH / 2, this.chipW, this.chipH),
+      // Phaser adds a container's display origin (half its size) before this test,
+      // so the area starts at 0,0 and not at the top-left corner around the center.
+      hitArea: new Phaser.Geom.Rectangle(0, 0, this.chipW, this.chipH),
       hitAreaCallback: Phaser.Geom.Rectangle.Contains,
       useHandCursor: true,
     });

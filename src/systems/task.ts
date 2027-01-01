@@ -43,6 +43,8 @@ export interface WorldTickInput {
   nodes: GatherNode[];
   /** Fixed timestep in milliseconds. */
   dtMs: number;
+  /** Whether building sites progress on their own (default true). */
+  construction?: boolean;
 }
 
 /** Side-effects of a tick the scene needs to reflect visually. */
@@ -107,7 +109,7 @@ export function tickWorld(input: WorldTickInput): WorldTickResult {
   const depletedCells: number[] = [];
 
   // 1) Passive construction trickle for every active build site.
-  for (let i = 0; i < state.cells.length; i++) {
+  for (let i = 0; input.construction !== false && i < state.cells.length; i++) {
     const cell = state.cells[i];
     if (cell && cell.build !== undefined && cell.build < 1) {
       advanceBuild(state, decodeCol(i, cols), decodeRow(i, cols), PASSIVE_BUILD_RATE * dt);

@@ -1,6 +1,9 @@
 import Phaser from 'phaser';
 import { GAME_HEIGHT, GAME_WIDTH } from '../../dimensions';
 
+/** Time scale of a camera glide: most of the way is covered in twice this. */
+const GLIDE_MS = 350;
+
 /**
  * Pan/zoom controller for the map camera. Owns bounds and zoom clamping; the
  * scene drives it from its pointer/gesture state machine via the primitive
@@ -28,6 +31,14 @@ export class MapCamera {
   panBy(dxScreen: number, dyScreen: number): void {
     this.cam.scrollX -= dxScreen / this.cam.zoom;
     this.cam.scrollY -= dyScreen / this.cam.zoom;
+  }
+
+  /** Glide toward centering a world point; call it every frame. */
+  glideTo(x: number, y: number, dtMs: number): void {
+    const target = this.cam.getScroll(x, y);
+    const share = 1 - Math.exp(-dtMs / GLIDE_MS);
+    this.cam.scrollX += (target.x - this.cam.scrollX) * share;
+    this.cam.scrollY += (target.y - this.cam.scrollY) * share;
   }
 
   /** Multiply zoom by `factor`, keeping the world point under (sx,sy) fixed. */

@@ -13,6 +13,7 @@ export const COLORS = {
   text: '#e8ecf1',
   muted: '#9aa5b1',
   dim: '#5c6773',
+  danger: '#ff6b57',
 } as const;
 
 /** Same palette as numbers, for Graphics fills / camera background. */
@@ -28,6 +29,8 @@ export const HEX = {
   gridLine: 0x2b3550,
   selected: 0xf4d35e,
   invalid: 0xc0392b,
+  heroHealth: 0x5fd068,
+  raiderHealth: 0xe8503a,
 } as const;
 
 /**

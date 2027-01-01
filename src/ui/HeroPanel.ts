@@ -154,6 +154,13 @@ export class HeroPanel {
     this.root.setVisible(false);
   }
 
+  /** During a raid heroes cannot be sent to work, only moved and posted. */
+  setWorkEnabled(enabled: boolean): void {
+    if (!enabled && (this.armed === 'assist' || this.armed === 'gather')) this.clearArmed();
+    this.commandChips.get('assist')?.setEnabled(enabled);
+    this.commandChips.get('gather')?.setEnabled(enabled);
+  }
+
   /** Re-read the hero (after a task/level change) and repaint. */
   refresh(): void {
     if (!this.hero) return;
