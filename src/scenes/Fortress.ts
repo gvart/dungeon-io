@@ -28,7 +28,13 @@ import {
   rehydratePath,
   tickWorld,
 } from '../systems/task';
-import { createRecruitState, tickRecruit, acceptArrival, rejectArrival } from '../systems/recruit';
+import {
+  acceptArrival,
+  alignRecruitClock,
+  createRecruitState,
+  rejectArrival,
+  tickRecruit,
+} from '../systems/recruit';
 import { type HeroWorld, loadHeroes, saveHeroes } from '../systems/heroSave';
 import { isWalkable } from '../systems/pathfind';
 import { randomSeed } from '../systems/rng';
@@ -121,6 +127,7 @@ export class FortressScene extends BaseScene {
   /** The camera follows the fight until the player moves the map. */
   private followRaid = false;
   private selectedHeroId: string | null = null;
+  /** Runs on while the player is in the menu; only a page load starts it at 0. */
   private simClock = 0;
   private acc = 0;
   private lastSaveClock = 0;
@@ -201,6 +208,7 @@ export class FortressScene extends BaseScene {
     const loaded = loadHeroes();
     if (loaded) {
       this.heroWorld = loaded;
+      alignRecruitClock(loaded.recruit, this.simClock);
       // Paths aren't persisted — recompute them for any in-progress task.
       for (const hero of this.heroWorld.heroes) {
         rehydratePath(this.state, this.terrain, hero);
