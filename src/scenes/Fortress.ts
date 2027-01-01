@@ -330,6 +330,7 @@ export class FortressScene extends BaseScene {
 
   update(_t: number, dt: number): void {
     if (!this.heroWorld) return;
+    this.mapCam.update(dt, this.panelHeight());
     if (this.raid.isActive()) {
       this.raid.update(dt);
       this.acc = 0; // the world stands still meanwhile
@@ -655,6 +656,13 @@ export class FortressScene extends BaseScene {
   }
 
   // --- Taps on the map ----------------------------------------------------
+
+  /** How much of the bottom of the screen an open panel covers. */
+  private panelHeight(): number {
+    if (this.buildPanel.isOpen()) return GAME_HEIGHT - PANEL_TOP;
+    if (this.heroPanel.isOpen()) return GAME_HEIGHT - HERO_PANEL_TOP;
+    return 0;
+  }
 
   private isPointerOverUI(p: Phaser.Input.Pointer): boolean {
     if (this.raid.isResultOpen()) return true;
