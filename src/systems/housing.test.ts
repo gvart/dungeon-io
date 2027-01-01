@@ -37,7 +37,10 @@ describe('places for heroes', () => {
   });
 
   it('does not advise to build more when that would not help', () => {
-    expect(noPlaceReason(fortress(1))).toContain('Keep');
+    const all = 'No room: send a hero away, raise the level or build a Keep';
+    expect(noPlaceReason(fortress(1))).toBe(all);
+    expect(noPlaceReason(fortress(2, 1))).toBe(all);
+    expect(noPlaceReason(fortress(3, 1))).toBe('No room: send a hero away or build a Keep');
     expect(noPlaceReason(fortress(3, 2))).toBe('No room: send a hero away');
   });
 });

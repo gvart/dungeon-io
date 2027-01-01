@@ -6,7 +6,7 @@
  */
 
 import { HERO_PLACES } from '../data/heroPlaces';
-import { getStructure } from '../data/structures';
+import { getStructure, MAX_LEVEL } from '../data/structures';
 import type { FortressState } from './grid';
 import type { Hero } from './hero';
 
@@ -29,8 +29,9 @@ export function hasHeroPlace(state: FortressState, heroes: readonly Hero[]): boo
 
 /** Why nobody can move in, and what helps; only when {@link hasHeroPlace} is false. */
 export function noPlaceReason(state: FortressState): string {
-  return heroPlaces(state) >= HERO_PLACES.max
-    ? 'No room: send a hero away'
+  if (heroPlaces(state) >= HERO_PLACES.max) return 'No room: send a hero away';
+  return state.level >= MAX_LEVEL
+    ? 'No room: send a hero away or build a Keep'
     : 'No room: send a hero away, raise the level or build a Keep';
 }
 
