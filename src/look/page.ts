@@ -32,8 +32,8 @@ const RESULTS = { won: 'Raid beaten!', lost: 'Fortress lost', withdrawn: 'They g
 
 /** What the eye sees of a unit between two ticks of the rules. */
 interface Shown {
-  from: { x: number; z: number };
-  to: { x: number; z: number };
+  from: Point;
+  to: Point;
   turn: number;
   walked: number;
   walking: boolean;
@@ -43,9 +43,9 @@ interface Shown {
   fallMs: number;
   /** Where it stands beside its place, and where it should, if several share a cell. */
   off: Point;
+  offGoal: Point;
   /** The places it has come along lately, the newest last. */
   trail: Point[];
-  offGoal: Point;
 }
 
 interface FlyingArrow extends Arrow {

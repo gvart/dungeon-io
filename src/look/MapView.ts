@@ -736,6 +736,8 @@ export class MapView {
     });
     this.skins.dispose();
     this.renderer.dispose();
+    // Browsers allow few contexts at a time: do not wait for the garbage collector.
+    this.renderer.forceContextLoss();
   }
 
   /** Numbers for the measurement: draw calls and triangles of the last frame. */
