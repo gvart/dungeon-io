@@ -34,6 +34,8 @@ export interface StructureDef {
   cost: number;
   /** Fortress level required before this can be built. */
   requiredLevel: number;
+  /** Damage it withstands in a raid. Absent = indestructible (the stronghold). */
+  hp?: number;
   /** Only one of this structure may exist on the map. */
   unique?: boolean;
   /** Whether it can be removed/refunded (defaults true). */
@@ -76,6 +78,7 @@ export const STRUCTURES: Record<string, StructureDef> = {
     category: 'wall',
     cost: 10,
     requiredLevel: 1,
+    hp: 60,
     fillColor: 0x6b7280,
     texKey: 'struct-wall',
     desc: 'Blocks enemy advance.',
@@ -86,6 +89,7 @@ export const STRUCTURES: Record<string, StructureDef> = {
     category: 'gate',
     cost: 20,
     requiredLevel: 1,
+    hp: 80,
     passable: true,
     fillColor: 0x8b5a2b,
     texKey: 'struct-gate',
@@ -97,6 +101,7 @@ export const STRUCTURES: Record<string, StructureDef> = {
     category: 'tower',
     cost: 35,
     requiredLevel: 2,
+    hp: 120,
     fillColor: 0x4f6d9e,
     texKey: 'struct-tower',
     desc: 'High ground for defenders. Requires level 2.',
@@ -107,6 +112,7 @@ export const STRUCTURES: Record<string, StructureDef> = {
     category: 'keep',
     cost: 70,
     requiredLevel: 3,
+    hp: 120,
     fillColor: 0x9e7b4f,
     texKey: 'struct-stronghold',
     desc: 'A fortified inner hall. Requires level 3.',

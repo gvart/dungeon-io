@@ -3,7 +3,7 @@ import { COLORS, FONT, FONT_FAMILY, HEX, TEX, TOUCH_MIN } from './theme';
 
 export type ButtonVariant = 'primary' | 'secondary';
 /** Drawn glyph rendered instead of a text label (no asset needed). */
-export type ButtonIcon = 'back' | 'build';
+export type ButtonIcon = 'back' | 'build' | 'raid';
 
 export interface ButtonConfig {
   x: number;
@@ -36,6 +36,7 @@ export class Button extends Phaser.GameObjects.Container {
   private armed = false;
   /** Current pressed *visual* state (decoupled from `armed`). */
   private pressedVisual = false;
+  private enabled = true;
   private readonly onClick: () => void;
 
   constructor(scene: Phaser.Scene, config: ButtonConfig) {
@@ -131,12 +132,20 @@ export class Button extends Phaser.GameObjects.Container {
     scene.add.existing(this);
   }
 
+  /** A disabled button is dimmed and ignores taps. */
+  setEnabled(enabled: boolean): this {
+    this.enabled = enabled;
+    this.setAlpha(enabled ? 1 : 0.45);
+    return this;
+  }
+
   /** Settle a release: fire onClick when armed and released within the hit area. */
   private resolveTap(p: Phaser.Input.Pointer): void {
     this.setScale(1);
     this.showPressed(false);
     if (!this.armed) return;
     this.armed = false;
+    if (!this.enabled) return;
     // Test the release against the configured button rectangle (the same
     // `btnW×btnH` hit area), NOT `getBounds()` — a Container's bounds are the
     // union of its children, so a Graphics/icon or short text label would shrink
@@ -171,6 +180,13 @@ export class Button extends Phaser.GameObjects.Container {
       g.lineTo(12, 22);
       g.strokePath();
       g.lineBetween(-14, 0, 22, 0);
+    } else if (icon === 'raid') {
+      // Crossed swords: blades, then a guard across each hilt.
+      g.lineStyle(7, color, 1);
+      g.lineBetween(-20, -22, 16, 18);
+      g.lineBetween(20, -22, -16, 18);
+      g.lineBetween(4, 20, 20, 6);
+      g.lineBetween(-4, 20, -20, 6);
     } else {
       // Hammer: angled head + handle.
       g.fillStyle(color, 1);

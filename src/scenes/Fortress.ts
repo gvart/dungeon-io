@@ -5,7 +5,7 @@ import { makeButton, type Button } from '../ui/Button';
 import { BuildPanel, type BuildSelection, PANEL_TOP } from '../ui/BuildPanel';
 import { HeroPanel, HERO_PANEL_TOP, type HeroCommand } from '../ui/HeroPanel';
 import { ArrivalPrompt, ARRIVAL_TOP, ARRIVAL_BOTTOM } from '../ui/ArrivalPrompt';
-import { getStructure } from '../data/structures';
+import { getStructure, STRONGHOLD_ID } from '../data/structures';
 import {
   clearObstacle,
   type FortressState,
@@ -31,6 +31,19 @@ import {
 import { createRecruitState, tickRecruit, acceptArrival, rejectArrival } from '../systems/recruit';
 import { type HeroWorld, loadHeroes, saveHeroes } from '../systems/heroSave';
 import { isWalkable } from '../systems/pathfind';
+import { randomSeed } from '../systems/rng';
+import {
+  canStartRaid,
+  occupationLeftMs,
+  raidersLeft,
+  type RaidState,
+  settleHeroes,
+  startRaid,
+  tickRaid,
+} from '../systems/raid';
+import { RAID_RULES } from '../data/enemies';
+import { RaidResultPanel } from '../ui/RaidResultPanel';
+import { RaiderSprite } from './fortress/RaiderSprite';
 import { TerrainRenderer } from './fortress/TerrainRenderer';
 import { MapCamera } from './fortress/MapCamera';
 import { HeroSprite } from './fortress/HeroSprite';
@@ -57,6 +70,9 @@ const SAVE_INTERVAL_MS = 4000;
 const HERO_RADIUS = 22;
 /** Tap-pick radius (world px) for selecting a pawn — forgiving for touch. */
 const HERO_PICK_RADIUS = 36;
+
+/** How long the camera shows the arriving raiders before it turns to the heroes. */
+const RAID_INTRO_MS = 2000;
 
 type Gesture = 'none' | 'pending' | 'pan' | 'pinch' | 'ui';
 
@@ -93,6 +109,17 @@ export class FortressScene extends BaseScene {
   private heroPanel!: HeroPanel;
   private arrivalPrompt!: ArrivalPrompt;
   private footerButtons: Button[] = [];
+  private raidButton!: Button;
+  private buildButton!: Button;
+  private raidHint!: Phaser.GameObjects.Text;
+  private raidAlert!: Phaser.GameObjects.Text;
+
+  // The raid under way, kept until its result panel is dismissed. Never saved.
+  private raid: RaidState | null = null;
+  private raiderSprites = new Map<string, RaiderSprite>();
+  private raidResult!: RaidResultPanel;
+  /** The camera follows the fight until the player moves the map. */
+  private followRaid = false;
   private selectedHeroId: string | null = null;
   private simClock = 0;
   private acc = 0;
@@ -110,6 +137,9 @@ export class FortressScene extends BaseScene {
   }
 
   create(): void {
+    // The scene object outlives a visit: drop what belonged to the last one.
+    this.raid = null;
+    this.raiderSprites.clear();
     this.state = loadOrCreateFortress();
     this.terrain = generateTerrain(this.state.seed, this.state.cols, this.state.rows);
 
@@ -151,6 +181,8 @@ export class FortressScene extends BaseScene {
     // Persist any unsaved drift (passive movement / gather / build progress) when
     // leaving the scene — discrete actions save immediately, this catches the rest.
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      // Leaving ends a raid without reward; heroes pick their orders up again.
+      if (this.raid && !this.raid.outcome) settleHeroes(this.raid, this.state, this.terrain);
       saveHeroes(this.heroWorld);
       saveFortress(this.state);
     });
@@ -331,6 +363,10 @@ export class FortressScene extends BaseScene {
 
   update(_t: number, dt: number): void {
     if (!this.heroWorld) return;
+    if (this.raid) {
+      this.updateRaid(this.raid, dt);
+      return;
+    }
     this.acc += dt;
     let steps = 0;
     while (this.acc >= STEP_MS && steps < MAX_STEPS_PER_FRAME) {
@@ -373,22 +409,146 @@ export class FortressScene extends BaseScene {
     }
   }
 
+  // --- Raid ---------------------------------------------------------------
+
+  private beginRaid(): void {
+    if (this.raid) return;
+    const raid = startRaid(this.state, this.terrain, this.heroWorld.heroes, randomSeed());
+    if (!raid) return;
+    this.raid = raid;
+    this.followRaid = true;
+    this.acc = 0;
+    if (this.buildPanel.isOpen()) this.toggleBuild();
+    this.arrivalPrompt.hide();
+    this.heroPanel.setWorkEnabled(false);
+    this.syncRaid(raid);
+    this.updateHud();
+  }
+
+  /** The raid replaces the ordinary world tick: no building, no recruits. */
+  private updateRaid(raid: RaidState, dt: number): void {
+    if (raid.outcome) return; // the result panel is open
+    if (this.followRaid) this.followFight(raid, dt);
+    this.acc = Math.min(this.acc + dt, STEP_MS * MAX_STEPS_PER_FRAME);
+    if (this.acc < STEP_MS) return;
+    while (this.acc >= STEP_MS) {
+      this.acc -= STEP_MS;
+      for (const event of tickRaid(raid, this.state, this.terrain, STEP_MS)) {
+        if (event.type === 'structureBroken') {
+          this.redrawStructures();
+          this.completedCount = this.countCompleted();
+          saveFortress(this.state);
+        } else if (event.type === 'heroHit') {
+          this.flashPawn(this.heroSprites.get(event.heroId));
+        } else if (event.type === 'raiderHit') {
+          this.flashPawn(this.raiderSprites.get(event.raiderId));
+        }
+      }
+    }
+    this.syncRaid(raid);
+    this.updateHud();
+    if (this.heroPanel.isOpen()) this.heroPanel.refresh();
+
+    if (raid.outcome) {
+      this.deselectHero();
+      this.raidResult.show(raid.outcome, raid.fighters.filter((f) => f.hp > 0).length);
+      saveHeroes(this.heroWorld);
+      saveFortress(this.state);
+    }
+  }
+
+  /**
+   * Keep the fight in view, as it often happens beyond the edge of the screen:
+   * first the raiders who arrive, then the heroes, then the stronghold.
+   */
+  private followFight(raid: RaidState, dt: number): void {
+    let points: { x: number; y: number }[];
+    if (raid.clockMs < RAID_INTRO_MS) {
+      points = raid.raiders.map((r) => this.stepPos(r.col, r.row, r.step));
+    } else {
+      points = raid.fighters.filter((f) => f.hp > 0).map((f) => this.heroRenderPos(f.hero));
+    }
+    if (points.length === 0) {
+      const hold = this.state.cells.findIndex((c) => c?.structureId === STRONGHOLD_ID);
+      points = [this.cellCenter(hold % this.state.cols, Math.floor(hold / this.state.cols))];
+    }
+    const mean = (pick: (p: { x: number; y: number }) => number): number =>
+      points.reduce((sum, p) => sum + pick(p), 0) / points.length;
+    this.mapCam.glideTo(
+      mean((p) => p.x),
+      mean((p) => p.y),
+      dt
+    );
+  }
+
+  /** Dismiss the result: the map goes back to normal and the fallen stand up. */
+  private endRaid(): void {
+    this.raid = null;
+    this.acc = 0;
+    this.raidResult.hide();
+    this.raiderSprites.forEach((s) => s.destroy());
+    this.raiderSprites.clear();
+    this.heroSprites.forEach((s) => s.setHealth(null));
+    this.heroPanel.setWorkEnabled(true);
+    this.syncHeroes();
+    this.updateHud();
+  }
+
+  private syncRaid(raid: RaidState): void {
+    this.syncHeroes();
+    for (const f of raid.fighters) this.heroSprites.get(f.hero.id)?.setHealth(f.hp / f.maxHp);
+    for (const raider of raid.raiders) {
+      let sprite = this.raiderSprites.get(raider.id);
+      if (raider.hp <= 0) {
+        sprite?.destroy();
+        this.raiderSprites.delete(raider.id);
+        continue;
+      }
+      if (!sprite) {
+        sprite = new RaiderSprite(this, raider, HERO_RADIUS);
+        this.mapLayer.add(sprite);
+        this.raiderSprites.set(raider.id, sprite);
+      }
+      const { x, y } = this.stepPos(raider.col, raider.row, raider.step);
+      sprite.sync(x, y, raider);
+    }
+  }
+
+  /** A short jolt on whoever takes a blow. */
+  private flashPawn(sprite: Phaser.GameObjects.Container | undefined): void {
+    if (!sprite) return;
+    this.tweens.add({ targets: sprite, scale: { from: 1.25, to: 1 }, duration: 160 });
+  }
+
+  /** Whether a hero lies on the ground in the current raid. */
+  private hasFallen(hero: Hero): boolean {
+    return !!this.raid?.fighters.some((f) => f.hero === hero && f.hp <= 0);
+  }
+
   // --- Heroes -------------------------------------------------------------
+
+  /** Pixel position of someone who is `step.frac` of the way to another cell. */
+  private stepPos(
+    col: number,
+    row: number,
+    step: { to: number; frac: number } | null
+  ): { x: number; y: number } {
+    const from = this.cellCenter(col, row);
+    if (!step) return from;
+    const to = this.cellCenter(step.to % this.state.cols, Math.floor(step.to / this.state.cols));
+    return {
+      x: from.x + (to.x - from.x) * step.frac,
+      y: from.y + (to.y - from.y) * step.frac,
+    };
+  }
 
   /** Pixel center of a pawn, interpolated along its path for smooth walking. */
   private heroRenderPos(hero: Hero): { x: number; y: number } {
-    const { x, y } = this.cellCenter(hero.col, hero.row);
-    const t = hero.task;
-    if (t.path && t.path.length > 1 && t.stepFrac) {
-      const next = t.path[1];
-      const nc = next % this.state.cols;
-      const nr = Math.floor(next / this.state.cols);
-      return {
-        x: x + (nc - hero.col) * CELL * t.stepFrac,
-        y: y + (nr - hero.row) * CELL * t.stepFrac,
-      };
-    }
-    return { x, y };
+    const chase = this.raid?.fighters.find((f) => f.hero === hero)?.step;
+    if (chase) return this.stepPos(hero.col, hero.row, chase);
+    const { path, stepFrac } = hero.task;
+    const walking = path && path.length > 1 && stepFrac;
+    return this.stepPos(hero.col, hero.row, walking ? { to: path[1], frac: stepFrac } : null);
   }
 
   /** Position every pawn (interpolated along its path) and refresh selection. */
@@ -445,7 +605,9 @@ export class FortressScene extends BaseScene {
     const hero = this.selectedHero();
     if (!hero) return;
     let ok = false;
-    if (cmd === 'move') {
+    if (this.hasFallen(hero) || (this.raid && (cmd === 'assist' || cmd === 'gather'))) {
+      // Nobody works during a raid, and the fallen take no orders.
+    } else if (cmd === 'move') {
       ok = commandMove(this.state, this.terrain, hero, col, row);
     } else if (cmd === 'guard') {
       ok = commandGuard(this.state, this.terrain, hero, col, row);
@@ -500,7 +662,7 @@ export class FortressScene extends BaseScene {
 
     const footerY = GAME_HEIGHT - 100;
     const back = makeButton(this, {
-      x: this.cx - 90,
+      x: this.cx - 150,
       y: footerY,
       label: 'Back',
       icon: 'back',
@@ -509,8 +671,18 @@ export class FortressScene extends BaseScene {
       height: 84,
       onClick: () => this.goTo('MainMenu'),
     });
-    const build = makeButton(this, {
-      x: this.cx + 90,
+    this.raidButton = makeButton(this, {
+      x: this.cx,
+      y: footerY,
+      label: 'Raid',
+      icon: 'raid',
+      variant: 'primary',
+      width: 84,
+      height: 84,
+      onClick: () => this.beginRaid(),
+    });
+    this.buildButton = makeButton(this, {
+      x: this.cx + 150,
       y: footerY,
       label: 'Build',
       icon: 'build',
@@ -519,8 +691,28 @@ export class FortressScene extends BaseScene {
       height: 84,
       onClick: () => this.toggleBuild(),
     });
-    this.footerButtons = [back, build];
+    this.footerButtons = [back, this.raidButton, this.buildButton];
     this.uiLayer.add(this.footerButtons);
+
+    const overMap = { stroke: COLORS.bg, strokeThickness: 6, align: 'center' };
+    this.raidHint = this.add
+      .text(this.cx, GAME_HEIGHT - 32, '', {
+        fontFamily: FONT_FAMILY,
+        fontSize: FONT.small,
+        color: COLORS.text,
+        ...overMap,
+      })
+      .setOrigin(0.5);
+    this.raidAlert = this.add
+      .text(this.cx, 190, '', {
+        fontFamily: FONT_FAMILY,
+        fontSize: FONT.button,
+        color: COLORS.danger,
+        ...overMap,
+      })
+      .setOrigin(0.5);
+    this.raidResult = new RaidResultPanel(this, () => this.endRaid());
+    this.uiLayer.add([this.raidHint, this.raidAlert, this.raidResult.root]);
   }
 
   private toggleBuild(): void {
@@ -563,9 +755,40 @@ export class FortressScene extends BaseScene {
   }
 
   private updateHud(): void {
-    this.hudText.setText(`Resources: ${this.state.resources}    Level: ${this.state.level}`);
+    this.updateRaidHud();
     this.buildPanel.setLevel(this.state.level);
     this.buildPanel.setResources(this.state.resources);
+  }
+
+  /** The top line, the occupation alert, and what the footer allows right now. */
+  private updateRaidHud(): void {
+    const { raid, state } = this;
+    if (raid) {
+      const secondsLeft = Math.ceil((RAID_RULES.withdrawMs - raid.clockMs) / 1000);
+      const clock = Math.max(0, secondsLeft);
+      const time = `${Math.floor(clock / 60)}:${String(clock % 60).padStart(2, '0')}`;
+      this.hudText.setText(`Raiders left: ${raidersLeft(raid)}    Time: ${time}`);
+    } else {
+      this.hudText.setText(`Resources: ${state.resources}    Level: ${state.level}`);
+    }
+    const occupation = raid && !raid.outcome ? occupationLeftMs(raid) : null;
+    this.raidAlert.setText(
+      occupation === null ? '' : `The fortress falls in ${Math.ceil(occupation / 1000)}`
+    );
+
+    const ready = canStartRaid(state, this.terrain);
+    const finished = state.cells.some(
+      (c) => c?.structureId === STRONGHOLD_ID && c.build === undefined
+    );
+    this.raidButton.setEnabled(!raid && ready);
+    this.buildButton.setEnabled(!raid);
+    this.raidHint.setText(
+      raid || ready
+        ? ''
+        : finished
+          ? 'No way in for raiders: clear some trees'
+          : 'Build a stronghold first'
+    );
   }
 
   private handleLevelUp(): void {
@@ -583,11 +806,13 @@ export class FortressScene extends BaseScene {
     this.input.on('pointermove', (p: Phaser.Input.Pointer) => this.onPointerMove(p));
     this.input.on('pointerup', (p: Phaser.Input.Pointer) => this.onPointerUp(p));
     this.input.on('wheel', (p: Phaser.Input.Pointer, _o: unknown, _dx: number, dy: number) => {
+      this.followRaid = false;
       this.mapCam.zoomBy(dy > 0 ? 0.9 : 1.1, p.x, p.y);
     });
   }
 
   private isPointerOverUI(p: Phaser.Input.Pointer): boolean {
+    if (this.raidResult.isOpen()) return true;
     if (p.y < HEADER_BOTTOM || p.y > FOOTER_TOP) return true;
     if (this.buildPanel.isOpen() && p.y >= PANEL_TOP) return true;
     if (this.heroPanel.isOpen() && p.y >= HERO_PANEL_TOP) return true;
@@ -619,6 +844,7 @@ export class FortressScene extends BaseScene {
     if (this.gesture === 'ui') return;
     if (this.twoDown()) {
       this.gesture = 'pinch';
+      this.followRaid = false;
       const d = this.pointerDistance();
       if (this.pinchPrevDist > 0) {
         const midX = (this.input.pointer1.x + this.input.pointer2.x) / 2;
@@ -632,6 +858,7 @@ export class FortressScene extends BaseScene {
     if (this.gesture === 'pending') {
       if (Phaser.Math.Distance.Between(p.x, p.y, this.downX, this.downY) > DRAG_THRESHOLD) {
         this.gesture = 'pan';
+        this.followRaid = false;
       }
     }
     if (this.gesture === 'pan') {
