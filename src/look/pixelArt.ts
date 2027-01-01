@@ -45,15 +45,15 @@ function bricks(
 const PAINTERS = {
   grass: (x, y) => {
     const n = blotch(x, y, 1);
-    return n > 0.78 ? 'grassLight' : n < 0.24 ? 'grassDark' : 'grass';
+    return n > 0.88 ? 'grassLight' : n < 0.13 ? 'grassDark' : 'grass';
   },
   grassB: (x, y) => {
     const n = blotch(x, y, 2);
-    return n > 0.86 ? 'grassLight' : n < 0.34 ? 'grassDark' : 'grass';
+    return n > 0.94 ? 'grassLight' : n < 0.2 ? 'grassDark' : 'grass';
   },
   dirt: (x, y) => {
     const n = blotch(x, y, 3);
-    return n > 0.74 ? 'dirtLight' : n < 0.22 ? 'dirtDark' : 'dirt';
+    return n > 0.82 ? 'dirtLight' : n < 0.12 ? 'dirtDark' : 'dirt';
   },
   water: (x, y) => {
     const wave = (y + (noise(x >> 2, 0, 4) > 0.5 ? 1 : 0)) % 6;

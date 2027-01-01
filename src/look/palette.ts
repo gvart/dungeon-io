@@ -2,7 +2,9 @@
  * The colours of Fortgion's pixel 2.5D look. Every texture, model and menu takes
  * its colours from here. Pure data, no engine code.
  *
- * Blue is ours, red is theirs, gold is what can be tapped or won.
+ * Blue is ours, red is theirs, gold is what can be tapped or won. On the map the
+ * sides also differ in brightness, for greyscale and colour-blind eyes: heroes
+ * are mostly `oursPale` (lighter than any ground), raiders `theirsDeep` (darker).
  */
 export const PALETTE = {
   ink: '#1a1423',
@@ -35,6 +37,8 @@ export const PALETTE = {
   oursDark: '#23479a',
   ours: '#3b7de0',
   oursLight: '#7db8ff',
+  oursPale: '#c4e4ff',
+  theirsDeep: '#6e1526',
   theirsDark: '#8c2331',
   theirs: '#d8432f',
   theirsLight: '#ff8a5c',
