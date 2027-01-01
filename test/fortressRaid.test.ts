@@ -10,6 +10,7 @@ import { isWalkable } from '../src/systems/pathfind';
 import type { RaidState } from '../src/systems/raid';
 import { loadFortress, saveFortress } from '../src/systems/save';
 import { generateTerrain } from '../src/systems/terrain';
+import type { Button } from '../src/ui/Button';
 import type { RaidResultPanel } from '../src/ui/RaidResultPanel';
 
 /** Boots the real FortressScene and plays raids through its update loop. */
@@ -26,6 +27,10 @@ interface Internals {
   followRaid: boolean;
   cameras: Phaser.Cameras.Scene2D.CameraManager;
   raiderSprites: Map<string, unknown>;
+  footerButtons: Button[];
+  skillBar: { root: Phaser.GameObjects.Container; buttons: Map<string, Button> };
+  gesture: string;
+  input: Phaser.Input.InputPlugin;
   beginRaid(): void;
   endRaid(): void;
   update(t: number, dt: number): void;
@@ -75,6 +80,12 @@ async function boot(withStronghold: boolean): Promise<Internals> {
   for (let i = 0; i < 200 && !scene.heroWorld; i++) await new Promise((r) => setTimeout(r, 10));
   scene.update(0, 100);
   return scene;
+}
+
+/** Press and release a button at its center. */
+function tap(button: Button): void {
+  button.emit('pointerdown');
+  button.emit('pointerup', { x: button.x, y: button.y });
 }
 
 /** Run the scene's own update until `done` or the time is up. */
@@ -146,5 +157,60 @@ describe('raid in the Fortress scene', () => {
     expect(scene.raidAlert.text).toBe('');
     expect(scene.state.resources).toBe(resources);
     expect(loadFortress()).not.toBeNull();
+  }, 20000);
+
+  it('swaps the footer for the skills during the fight only', async () => {
+    const scene = await boot(true);
+    const shown = () => [scene.footerButtons.every((b) => b.visible), scene.skillBar.root.visible];
+    expect(shown()).toEqual([true, false]);
+    for (const win of [true, false]) {
+      scene.beginRaid();
+      expect(shown()).toEqual([false, true]);
+      if (!win) for (const f of scene.raid!.fighters) f.hp = 0;
+      play(scene, 300_000, () => scene.raidResult.isOpen());
+      expect(scene.raid!.outcome).toBe(win ? 'won' : 'lost');
+      scene.endRaid();
+      expect(shown()).toEqual([true, false]);
+    }
+  }, 20000);
+
+  it('casts from the buttons, refuses a useless volley and counts down', async () => {
+    const scene = await boot(true);
+    scene.beginRaid();
+    const volley = scene.skillBar.buttons.get('volley')!;
+    tap(volley);
+    expect(scene.raidHint.text).toBe('No raider near the stronghold');
+    expect(volley.alpha).toBe(1);
+    play(scene, 2100);
+    expect(scene.raidHint.text).toBe('');
+
+    const near = (): boolean => {
+      tap(volley);
+      return volley.alpha < 1;
+    };
+    play(scene, 60_000, near);
+    const label = (): string => (volley as unknown as { label: { text: string } }).label.text;
+    expect(label()).toBe('Volley 20');
+    play(scene, 1000);
+    expect(label()).toBe('Volley 19');
+  }, 20000);
+
+  it('does not take a thumb on a button for half of a pinch', async () => {
+    const scene = await boot(true);
+    scene.beginRaid();
+    const { input } = scene;
+    const press = (p: Phaser.Input.Pointer, x: number, y: number): void => {
+      Object.assign(p, { isDown: true, x, y });
+      input.emit('pointerdown', p);
+    };
+    press(input.pointer1, 200, GAME_HEIGHT - 100);
+    press(input.pointer2, 300, 400);
+    expect(scene.gesture).toBe('pending'); // the other finger is free for the map
+    input.pointer2.x = 340;
+    input.emit('pointermove', input.pointer2);
+    expect(scene.gesture).toBe('pan');
+    input.pointer1.isDown = false;
+    input.emit('pointerup', input.pointer1);
+    expect(scene.gesture).toBe('pan');
   }, 20000);
 });

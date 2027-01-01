@@ -14,6 +14,7 @@ export const COLORS = {
   muted: '#9aa5b1',
   dim: '#5c6773',
   danger: '#ff6b57',
+  heal: '#7dea86',
 } as const;
 
 /** Same palette as numbers, for Graphics fills / camera background. */
