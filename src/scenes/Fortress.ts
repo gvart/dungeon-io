@@ -34,15 +34,21 @@ import { isWalkable } from '../systems/pathfind';
 import { randomSeed } from '../systems/rng';
 import {
   canStartRaid,
+  castSkill,
   occupationLeftMs,
   raidersLeft,
+  type RaidEvent,
   type RaidState,
   settleHeroes,
+  skillCooldownMs,
   startRaid,
   tickRaid,
 } from '../systems/raid';
 import { RAID_RULES } from '../data/enemies';
+import { FORTRESS_SKILL_IDS, FORTRESS_SKILLS } from '../data/fortressSkills';
 import { RaidResultPanel } from '../ui/RaidResultPanel';
+import { SkillBar } from '../ui/SkillBar';
+import { FightEffects } from './fortress/FightEffects';
 import { RaiderSprite } from './fortress/RaiderSprite';
 import { TerrainRenderer } from './fortress/TerrainRenderer';
 import { MapCamera } from './fortress/MapCamera';
@@ -73,8 +79,10 @@ const HERO_PICK_RADIUS = 36;
 
 /** How long the camera shows the arriving raiders before it turns to the heroes. */
 const RAID_INTRO_MS = 2000;
+/** How long the reason for a refused skill is shown, in raid time. */
+const REFUSAL_MS = 2000;
 
-type Gesture = 'none' | 'pending' | 'pan' | 'pinch' | 'ui';
+type Gesture = 'none' | 'pending' | 'pan' | 'pinch';
 
 /**
  * Fortress build mode. A large, procedurally-generated terrain map the player
@@ -118,6 +126,10 @@ export class FortressScene extends BaseScene {
   private raid: RaidState | null = null;
   private raiderSprites = new Map<string, RaiderSprite>();
   private raidResult!: RaidResultPanel;
+  private skillBar!: SkillBar;
+  private effects!: FightEffects;
+  /** Why the last skill was refused, and the raid time until which to say so. */
+  private refusal = { text: '', untilMs: 0 };
   /** The camera follows the fight until the player moves the map. */
   private followRaid = false;
   private selectedHeroId: string | null = null;
@@ -127,6 +139,8 @@ export class FortressScene extends BaseScene {
   private completedCount = -1;
 
   private gesture: Gesture = 'none';
+  /** Pointers that were pressed on the UI: they never move or tap the map. */
+  private uiPointers = new Set<number>();
   private downX = 0;
   private downY = 0;
   private downTime = 0;
@@ -140,6 +154,8 @@ export class FortressScene extends BaseScene {
     // The scene object outlives a visit: drop what belonged to the last one.
     this.raid = null;
     this.raiderSprites.clear();
+    this.uiPointers.clear();
+    this.gesture = 'none';
     this.state = loadOrCreateFortress();
     this.terrain = generateTerrain(this.state.seed, this.state.cols, this.state.rows);
 
@@ -177,6 +193,7 @@ export class FortressScene extends BaseScene {
 
     this.initHeroWorld();
     this.createHeroSprites();
+    this.effects = new FightEffects(this, this.mapLayer);
 
     // Persist any unsaved drift (passive movement / gather / build progress) when
     // leaving the scene — discrete actions save immediately, this catches the rest.
@@ -417,6 +434,7 @@ export class FortressScene extends BaseScene {
     if (!raid) return;
     this.raid = raid;
     this.followRaid = true;
+    this.refusal = { text: '', untilMs: 0 };
     this.acc = 0;
     if (this.buildPanel.isOpen()) this.toggleBuild();
     this.arrivalPrompt.hide();
@@ -433,17 +451,7 @@ export class FortressScene extends BaseScene {
     if (this.acc < STEP_MS) return;
     while (this.acc >= STEP_MS) {
       this.acc -= STEP_MS;
-      for (const event of tickRaid(raid, this.state, this.terrain, STEP_MS)) {
-        if (event.type === 'structureBroken') {
-          this.redrawStructures();
-          this.completedCount = this.countCompleted();
-          saveFortress(this.state);
-        } else if (event.type === 'heroHit') {
-          this.flashPawn(this.heroSprites.get(event.heroId));
-        } else if (event.type === 'raiderHit') {
-          this.flashPawn(this.raiderSprites.get(event.raiderId));
-        }
-      }
+      this.showRaidEvents(raid, tickRaid(raid, this.state, this.terrain, STEP_MS));
     }
     this.syncRaid(raid);
     this.updateHud();
@@ -455,6 +463,75 @@ export class FortressScene extends BaseScene {
       saveHeroes(this.heroWorld);
       saveFortress(this.state);
     }
+  }
+
+  /** Show what happened in the fight; `big` numbers are for skills. */
+  private showRaidEvents(raid: RaidState, events: readonly RaidEvent[], big = false): void {
+    for (const event of events) {
+      if (event.type === 'structureBroken') {
+        this.redrawStructures();
+        this.completedCount = this.countCompleted();
+        saveFortress(this.state);
+      } else if (event.type === 'structureHit') {
+        const { cols } = this.state;
+        const at = this.cellCenter(event.cell % cols, Math.floor(event.cell / cols));
+        this.effects.number(at, `${Math.round(event.damage)}`, COLORS.muted);
+      } else if (event.type === 'heroHit' || event.type === 'heroHealed') {
+        const sprite = this.heroSprites.get(event.heroId);
+        if (!sprite) continue;
+        if (event.type === 'heroHit') {
+          this.flashPawn(sprite);
+          this.effects.number(sprite, `${Math.round(event.damage)}`, COLORS.danger, big);
+        } else {
+          this.effects.number(sprite, `+${Math.round(event.amount)}`, COLORS.heal, big);
+        }
+      } else if (event.type === 'raiderHit') {
+        this.flashPawn(this.raiderSprites.get(event.raiderId));
+        const at = this.raiderPos(raid, event.raiderId);
+        const label = `${Math.round(event.damage)}${event.crit ? '!' : ''}`;
+        if (at) this.effects.number(at, label, event.crit || big ? COLORS.gold : COLORS.text, big);
+      }
+    }
+  }
+
+  private raiderPos(raid: RaidState, raiderId: string): { x: number; y: number } | null {
+    const raider = raid.raiders.find((r) => r.id === raiderId);
+    return raider ? this.stepPos(raider.col, raider.row, raider.step) : null;
+  }
+
+  /** A tap on a skill button. */
+  private useSkill(skillId: string): void {
+    const { raid } = this;
+    if (!raid || raid.outcome) return;
+    const events = castSkill(raid, this.state, skillId);
+    const { effect, refusal } = FORTRESS_SKILLS[skillId];
+    if (!events) {
+      this.skillBar.refuse(skillId);
+      this.refusal = { text: refusal, untilMs: raid.clockMs + REFUSAL_MS };
+      this.updateRaidHud();
+      return;
+    }
+    this.refusal = { text: '', untilMs: 0 };
+    if (effect.kind === 'strike') {
+      const targets = events.flatMap((e) =>
+        e.type === 'raiderHit' ? (this.raiderPos(raid, e.raiderId) ?? []) : []
+      );
+      this.effects.volley(this.strongholdPos(), (effect.range + 0.5) * CELL, targets);
+    } else {
+      this.effects.rally(
+        events.flatMap((e) =>
+          e.type === 'heroHealed' ? (this.heroSprites.get(e.heroId) ?? []) : []
+        )
+      );
+    }
+    this.showRaidEvents(raid, events, true);
+    this.syncRaid(raid);
+    this.updateHud();
+  }
+
+  private strongholdPos(): { x: number; y: number } {
+    const hold = this.state.cells.findIndex((c) => c?.structureId === STRONGHOLD_ID);
+    return this.cellCenter(hold % this.state.cols, Math.floor(hold / this.state.cols));
   }
 
   /**
@@ -469,8 +546,7 @@ export class FortressScene extends BaseScene {
       points = raid.fighters.filter((f) => f.hp > 0).map((f) => this.heroRenderPos(f.hero));
     }
     if (points.length === 0) {
-      const hold = this.state.cells.findIndex((c) => c?.structureId === STRONGHOLD_ID);
-      points = [this.cellCenter(hold % this.state.cols, Math.floor(hold / this.state.cols))];
+      points = [this.strongholdPos()];
     }
     const mean = (pick: (p: { x: number; y: number }) => number): number =>
       points.reduce((sum, p) => sum + pick(p), 0) / points.length;
@@ -693,6 +769,8 @@ export class FortressScene extends BaseScene {
     });
     this.footerButtons = [back, this.raidButton, this.buildButton];
     this.uiLayer.add(this.footerButtons);
+    this.skillBar = new SkillBar(this, (id) => this.useSkill(id));
+    this.uiLayer.add(this.skillBar.root);
 
     const overMap = { stroke: COLORS.bg, strokeThickness: 6, align: 'center' };
     this.raidHint = this.add
@@ -776,6 +854,15 @@ export class FortressScene extends BaseScene {
       occupation === null ? '' : `The fortress falls in ${Math.ceil(occupation / 1000)}`
     );
 
+    const fighting = !!raid && !raid.outcome;
+    this.footerButtons.forEach((b) => b.setVisible(!fighting));
+    this.skillBar.setVisible(fighting);
+    if (fighting) {
+      for (const id of FORTRESS_SKILL_IDS) this.skillBar.setCooldown(id, skillCooldownMs(raid, id));
+      this.raidHint.setText(raid.clockMs < this.refusal.untilMs ? this.refusal.text : '');
+      return;
+    }
+
     const ready = canStartRaid(state, this.terrain);
     const finished = state.cells.some(
       (c) => c?.structureId === STRONGHOLD_ID && c.build === undefined
@@ -820,18 +907,25 @@ export class FortressScene extends BaseScene {
     return false;
   }
 
+  /** Whether a finger is down that was not pressed on the UI. */
+  private isOnMap(p: Phaser.Input.Pointer): boolean {
+    return p.isDown && !this.uiPointers.has(p.id);
+  }
+
   private twoDown(): boolean {
-    return this.input.pointer1.isDown && this.input.pointer2.isDown;
+    return this.isOnMap(this.input.pointer1) && this.isOnMap(this.input.pointer2);
   }
 
   private onPointerDown(p: Phaser.Input.Pointer): void {
+    // A thumb on a button must not turn into half of a pinch.
+    this.uiPointers.delete(p.id);
+    if (this.isPointerOverUI(p)) {
+      this.uiPointers.add(p.id);
+      return;
+    }
     if (this.twoDown()) {
       this.gesture = 'pinch';
       this.pinchPrevDist = this.pointerDistance();
-      return;
-    }
-    if (this.isPointerOverUI(p)) {
-      this.gesture = 'ui';
       return;
     }
     this.gesture = 'pending';
@@ -841,7 +935,7 @@ export class FortressScene extends BaseScene {
   }
 
   private onPointerMove(p: Phaser.Input.Pointer): void {
-    if (this.gesture === 'ui') return;
+    if (this.uiPointers.has(p.id)) return;
     if (this.twoDown()) {
       this.gesture = 'pinch';
       this.followRaid = false;
@@ -867,13 +961,14 @@ export class FortressScene extends BaseScene {
   }
 
   private onPointerUp(p: Phaser.Input.Pointer): void {
-    const stillDown = this.input.pointer1.isDown || this.input.pointer2.isDown;
+    if (this.uiPointers.delete(p.id)) return;
+    const stillDown = this.isOnMap(this.input.pointer1) || this.isOnMap(this.input.pointer2);
     if (this.gesture === 'pinch') {
       this.pinchPrevDist = 0;
       if (!stillDown) this.gesture = 'none';
       return;
     }
-    if (this.gesture === 'pan' || this.gesture === 'ui') {
+    if (this.gesture === 'pan') {
       if (!stillDown) this.gesture = 'none';
       return;
     }

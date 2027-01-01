@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { RAID_RULES, type RaidGroup } from '../data/enemies';
+import { FORTRESS_SKILLS } from '../data/fortressSkills';
 import { createInitialFortress, type FortressState, indexOf } from './grid';
 import { createStarterRoster, type Hero, makePlayerHero } from './hero';
 import {
   canStartRaid,
+  castSkill,
   occupationLeftMs,
   type RaidEvent,
   type RaidState,
   raidersLeft,
+  skillCooldownMs,
   startRaid,
   tickRaid,
 } from './raid';
@@ -196,14 +199,47 @@ describe('raiders', () => {
 });
 
 describe('heroes', () => {
-  it('drop their work and go for the nearest raider', () => {
+  it('drop their work and gather at the stronghold', () => {
     const { state, terrain } = field();
-    const worker = hero('a', 8, 8);
+    const worker = hero('a', 1, 20);
     worker.task = { kind: 'gather', targetCol: 8, targetRow: 7 };
     const raid = startRaid(state, terrain, [worker], 1)!;
-    run(raid, state, terrain, 3000);
+    run(raid, state, terrain, 10_000);
     expect(worker.task.kind).toBe('idle');
-    expect([worker.col, worker.row]).not.toEqual([8, 8]);
+    const away = Math.abs(worker.col - HOLD.col) + Math.abs(worker.row - HOLD.row);
+    expect(away).toBe(RAID_RULES.gatherRange);
+  });
+
+  it('wait for raiders to come close, then go for them', () => {
+    const { state, terrain } = field();
+    const fighter = hero('a', HOLD.col, HOLD.row - 1);
+    const raid = startRaid(state, terrain, [fighter], 1, band(1))!;
+    const at = (away: number) => Object.assign(raid.raiders[0], { col: 8 - away, row: 12 });
+    for (let i = 0; i < 10; i++) {
+      at(RAID_RULES.defendRange + 1);
+      tickRaid(raid, state, terrain, TICK);
+    }
+    expect(raid.fighters[0].step).toBeNull();
+    at(RAID_RULES.defendRange);
+    tickRaid(raid, state, terrain, TICK);
+    expect(raid.fighters[0].step).not.toBeNull();
+  });
+
+  it('go out to a raider who is breaking a structure', () => {
+    const { state, terrain } = field();
+    const fighter = hero('a', HOLD.col, HOLD.row - 1);
+    const raid = startRaid(state, terrain, [fighter], 1, band(1))!;
+    // A closed ring, with gates only heroes can pass.
+    for (const c of state.cells.keys()) {
+      if (raid.distance[c] === 8) state.cells[c] = { structureId: c % 2 ? 'keep' : 'gate' };
+    }
+    let met = false;
+    for (let t = 0; t < 30_000 && !met; t += TICK) {
+      tickRaid(raid, state, terrain, TICK);
+      met = raid.distance[indexOf(state, fighter.col, fighter.row)] >= 7;
+    }
+    expect(raid.raiders[0].breaking).toBe(true);
+    expect(met).toBe(true);
   });
 
   it('on guard stay at the post until a raider is near', () => {
@@ -243,11 +279,94 @@ describe('heroes', () => {
       arrived = runner.col === 2 && runner.row === 20;
     }
     expect(arrived).toBe(true);
+    // ... and wait there, not at the stronghold.
+    run(raid, state, terrain, 3000);
+    expect([runner.col, runner.row]).toEqual([2, 20]);
+  });
+});
+
+describe('fortress skills', () => {
+  const { volley, rally } = FORTRESS_SKILLS;
+
+  /** A raid with raiders placed by their distance (cells) left of the stronghold. */
+  function raidAt(...away: number[]) {
+    const { state, terrain } = field();
+    const raid = startRaid(
+      state,
+      terrain,
+      [hero('a', 0, 0), hero('b', 1, 0)],
+      1,
+      band(away.length)
+    );
+    away.forEach((d, i) => Object.assign(raid!.raiders[i], { col: HOLD.col - d, row: HOLD.row }));
+    return { state, terrain, raid: raid! };
+  }
+
+  it('volley hits every raider within 5 cells for 30, and nobody else', () => {
+    const { raid, state } = raidAt(1, 5, 6);
+    const full = raid.raiders[0].def.hp;
+    const events = castSkill(raid, state, 'volley')!;
+    expect(raid.raiders.map((r) => full - r.hp)).toEqual([30, 30, 0]);
+    expect(events.map((e) => e.type)).toEqual(['raiderHit', 'raiderHit']);
+  });
+
+  it('volley fells a weak raider, and can win the raid', () => {
+    const { raid, state, terrain } = raidAt(3);
+    raid.raiders[0].hp = 30;
+    expect(castSkill(raid, state, 'volley')).toContainEqual({
+      type: 'raiderFell',
+      raiderId: raid.raiders[0].id,
+    });
+    tickRaid(raid, state, terrain, TICK);
+    expect(raid.outcome).toBe('won');
+    expect(castSkill(raid, state, 'rally')).toBeNull();
+  });
+
+  it('volley is refused without a raider in range, and stays ready', () => {
+    const { raid, state } = raidAt(6);
+    expect(castSkill(raid, state, 'volley')).toBeNull();
+    expect(skillCooldownMs(raid, 'volley')).toBe(0);
+    raid.raiders[0].col++;
+    expect(castSkill(raid, state, 'volley')).not.toBeNull();
+  });
+
+  it('rally gives the standing 30% back, never above full health', () => {
+    const { raid, state } = raidAt(6);
+    const [a, b] = raid.fighters;
+    expect(castSkill(raid, state, 'rally')).toBeNull(); // nobody is hurt
+    expect(skillCooldownMs(raid, 'rally')).toBe(0);
+    a.hp = a.maxHp * 0.5;
+    b.hp = b.maxHp - 1;
+    castSkill(raid, state, 'rally');
+    expect(a.hp).toBeCloseTo(a.maxHp * 0.8, 5);
+    expect(b.hp).toBe(b.maxHp);
+  });
+
+  it('rally does not raise the fallen', () => {
+    const { raid, state } = raidAt(6);
+    raid.fighters[0].hp = 0;
+    raid.fighters[1].hp = 1;
+    castSkill(raid, state, 'rally');
+    expect(raid.fighters[0].hp).toBe(0);
+  });
+
+  it('are ready again after their own cooldown', () => {
+    const { raid, state, terrain } = raidAt(3);
+    raid.raiders[0].hp = 1e6;
+    raid.fighters[0].hp = 1;
+    castSkill(raid, state, 'volley');
+    castSkill(raid, state, 'rally');
+    expect(skillCooldownMs(raid, 'volley')).toBe(volley.cooldownMs);
+    run(raid, state, terrain, volley.cooldownMs - TICK);
+    expect(castSkill(raid, state, 'volley')).toBeNull();
+    tickRaid(raid, state, terrain, TICK);
+    expect(skillCooldownMs(raid, 'volley')).toBe(0);
+    expect(skillCooldownMs(raid, 'rally')).toBe(rally.cooldownMs - volley.cooldownMs);
   });
 });
 
 /** The starter team as the game places it: around a stronghold near the map center. */
-function starterRaid(seed: number) {
+function starterRaid(seed: number, withSkills = false) {
   const state = createInitialFortress(seed);
   const terrain = generateTerrain(seed, state.cols, state.rows);
   const center = { col: state.cols / 2, row: state.rows / 2 };
@@ -264,8 +383,20 @@ function starterRaid(seed: number) {
   heroes.forEach((h, i) => Object.assign(h, near[i]));
   state.cells[indexOf(state, near[3].col, near[3].row)] = { structureId: 'stronghold' };
   const raid = startRaid(state, terrain, heroes, seed);
-  const events = raid ? run(raid, state, terrain, 300_000) : [];
+  const events: RaidEvent[] = [];
+  for (let t = 0; raid && !raid.outcome && t < 300_000; t += TICK) {
+    events.push(...tickRaid(raid, state, terrain, TICK));
+    if (!withSkills) continue;
+    // A player of ordinary skill: taps Volley at once, Rally when someone is half down.
+    castSkill(raid, state, 'volley');
+    if (raid.fighters.some((f) => f.hp > 0 && f.hp < f.maxHp / 2)) castSkill(raid, state, 'rally');
+  }
   return { raid, events, heroes };
+}
+
+/** Average share of full health over the team, the fallen included. */
+function healthLeft(raid: RaidState): number {
+  return raid.fighters.reduce((n, f) => n + f.hp / f.maxHp, 0) / raid.fighters.length;
 }
 
 describe('determinism and balance', () => {
@@ -280,12 +411,18 @@ describe('determinism and balance', () => {
 
   it('is a fair first fight: 20 starter teams lose at most one and do get hurt', () => {
     const raids = Array.from({ length: 20 }, (_, seed) => starterRaid(seed).raid!);
-    const health = raids.map(
-      (r) => r.fighters.reduce((n, f) => n + f.hp / f.maxHp, 0) / r.fighters.length
-    );
-    const average = health.reduce((n, h) => n + h, 0) / health.length;
+    const average = raids.reduce((n, r) => n + healthLeft(r), 0) / raids.length;
     expect(raids.filter((r) => r.outcome !== 'won').length).toBeLessThanOrEqual(1);
     expect(average).toBeLessThanOrEqual(0.8);
     expect(average).toBeGreaterThan(0.2);
+  });
+
+  it('leaves more health in every one of 20 raids when the skills are used', () => {
+    for (let seed = 0; seed < 20; seed++) {
+      const without = starterRaid(seed).raid!;
+      const withSkills = starterRaid(seed, true).raid!;
+      expect(withSkills.outcome).toBe('won');
+      expect(healthLeft(withSkills)).toBeGreaterThan(healthLeft(without));
+    }
   });
 });

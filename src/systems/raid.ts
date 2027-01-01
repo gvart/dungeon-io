@@ -13,16 +13,19 @@
  * - Raiders take the shortest way to the stronghold as if there were no
  *   structures, and break whatever structure stands in that way. A hero beside
  *   them is hit first.
- * - Heroes drop their work and go for the nearest raider they can reach. Guards
- *   only go for raiders near their post, until a raider is at the stronghold.
- *   A hero told to move walks there first and fights afterwards.
+ * - Heroes drop their work and gather at the stronghold. They go for the nearest
+ *   raider who has come close to it or is breaking a structure. Guards only go
+ *   for raiders near their post, until a raider is at the stronghold. A hero told
+ *   to move walks there first, and waits there instead of at the stronghold.
+ * - The player's fortress skills (`castSkill`) act between two ticks.
  */
 
 import { ENEMIES, type EnemyDef, FIRST_RAID, RAID_RULES, type RaidGroup } from '../data/enemies';
+import { FORTRESS_SKILLS, type FortressSkillDef } from '../data/fortressSkills';
 import { getStructure, STRONGHOLD_ID } from '../data/structures';
 import { type FortressState, getCell, inBounds, indexOf, isCleared } from './grid';
 import { grantExp, type Hero, heroStats, idleTask } from './hero';
-import { findPath, isWalkable } from './pathfind';
+import { findPath, findPathAdjacent, isWalkable } from './pathfind';
 import { mulberry32 } from './rng';
 import { rehydratePath, tickWorld } from './task';
 import { isClearable, terrainAt, type TerrainType } from './terrain';
@@ -43,6 +46,8 @@ export interface Raider {
   row: number;
   step: Step | null;
   cooldownMs: number;
+  /** Whether a structure in the way is being broken. */
+  breaking: boolean;
 }
 
 /** What a raid tracks for a hero; position and orders stay on the hero itself. */
@@ -56,6 +61,8 @@ export interface Fighter {
   /** The step under way while the hero closes in on a raider. */
   step: Step | null;
   cooldownMs: number;
+  /** Whether the player sent the hero somewhere, which keeps them from gathering. */
+  placed: boolean;
 }
 
 /** `withdrawn`: the raiders gave up; the fortress holds, but there is no reward. */
@@ -77,12 +84,15 @@ export interface RaidState {
   distance: number[];
   /** Damage taken so far per structure cell. */
   structureDamage: Map<number, number>;
+  /** Raid-clock time at which a used fortress skill is ready again, by skill id. */
+  skillReadyAtMs: Map<string, number>;
   rnd: () => number;
 }
 
 export type RaidEvent =
   | { type: 'heroHit'; heroId: string; damage: number }
   | { type: 'heroFell'; heroId: string }
+  | { type: 'heroHealed'; heroId: string; amount: number }
   | { type: 'raiderHit'; raiderId: string; damage: number; crit: boolean }
   | { type: 'raiderFell'; raiderId: string }
   | { type: 'structureHit'; cell: number; damage: number }
@@ -193,6 +203,7 @@ export function startRaid(
       moveSpeed,
       step: null,
       cooldownMs: 0,
+      placed: false,
     };
   });
   const raid: RaidState = {
@@ -205,6 +216,7 @@ export function startRaid(
     outcome: null,
     distance,
     structureDamage: new Map(),
+    skillReadyAtMs: new Map(),
     rnd: mulberry32(seed),
   };
   enterGroups(raid, state);
@@ -226,6 +238,7 @@ function enterGroups(raid: RaidState, state: FortressState): void {
         row: Math.floor(cell / state.cols),
         step: null,
         cooldownMs: 0,
+        breaking: false,
       });
     }
   }
@@ -238,6 +251,12 @@ function isBeside(a: { col: number; row: number }, b: { col: number; row: number
 
 function cellsApart(a: { col: number; row: number }, b: { col: number; row: number }): number {
   return Math.abs(a.col - b.col) + Math.abs(a.row - b.row);
+}
+
+/** The stronghold the raid is about: the one cell without any way to go. */
+function strongholdAt(raid: RaidState, state: FortressState): { col: number; row: number } {
+  const cell = raid.distance.indexOf(0);
+  return { col: cell % state.cols, row: Math.floor(cell / state.cols) };
 }
 
 /** Whether a raider stands right at the stronghold. */
@@ -265,13 +284,14 @@ function walk(
   return spare;
 }
 
-/** The raider a hero goes for, and the next cell on the way; null to stay put. */
-function pickTarget(
+/** The next cell on a hero's way to a raider or back to the stronghold; null to stay put. */
+function nextCell(
   raid: RaidState,
   state: FortressState,
   terrain: readonly TerrainType[],
-  hero: Hero
+  { hero, placed }: Fighter
 ): number | null {
+  const hold = strongholdAt(raid, state);
   const { kind, targetCol, targetRow } = hero.task;
   let candidates = raid.raiders.filter((r) => r.hp > 0);
   if (kind === 'guard' && targetCol !== undefined && targetRow !== undefined) {
@@ -279,11 +299,18 @@ function pickTarget(
     if (!strongholdReached(raid, state)) {
       candidates = candidates.filter((r) => cellsApart(r, post) <= RAID_RULES.guardRange);
     }
+  } else {
+    candidates = candidates.filter(
+      (r) => r.breaking || cellsApart(r, hold) <= RAID_RULES.defendRange
+    );
   }
   candidates.sort((a, b) => cellsApart(a, hero) - cellsApart(b, hero));
   for (const r of candidates) {
     const path = findPath(state, terrain, hero.col, hero.row, r.col, r.row);
     if (path && path.length > 1) return path[1];
+  }
+  if (kind !== 'guard' && !placed && cellsApart(hero, hold) > RAID_RULES.gatherRange) {
+    return findPathAdjacent(state, terrain, hero.col, hero.row, hold.col, hold.row)?.[1] ?? null;
   }
   return null;
 }
@@ -305,6 +332,8 @@ function tickFighter(
     hero.task = idleTask();
   }
 
+  if (hero.task.kind === 'move') fighter.placed = true;
+
   // Always finish a step first, so that nobody jumps back when orders change.
   let spare = 0;
   if (fighter.step) {
@@ -320,7 +349,8 @@ function tickFighter(
       strikeRaider(raid, fighter, foe, events);
       return;
     }
-    const next = foe ? null : pickTarget(raid, state, terrain, hero);
+    // Whoever stands beside a raider fights; the others look for one.
+    const next = foe ? null : nextCell(raid, state, terrain, fighter);
     if (midStep && hero.task.path && (foe || next !== null)) {
       // A guard on the way to the post turns to fight at the next cell.
       fighter.step = { to: hero.task.path[1], frac: hero.task.stepFrac ?? 0 };
@@ -347,7 +377,10 @@ function strikeRaider(raid: RaidState, by: Fighter, foe: Raider, events: RaidEve
   if (by.cooldownMs > 0) return;
   by.cooldownMs = RAID_RULES.heroAttackIntervalMs;
   const crit = raid.rnd() * 100 < by.critPct;
-  const damage = by.attack * (crit ? RAID_RULES.critMultiplier : 1);
+  hurtRaider(foe, by.attack * (crit ? RAID_RULES.critMultiplier : 1), crit, events);
+}
+
+function hurtRaider(foe: Raider, damage: number, crit: boolean, events: RaidEvent[]): void {
   foe.hp -= damage;
   events.push({ type: 'raiderHit', raiderId: foe.id, damage, crit });
   if (foe.hp <= 0) events.push({ type: 'raiderFell', raiderId: foe.id });
@@ -385,10 +418,12 @@ function tickRaider(
   if (next === undefined) return;
   if (state.cells[next]) {
     if (raider.cooldownMs > 0) return;
+    raider.breaking = true;
     raider.cooldownMs = def.attackIntervalMs;
     hitStructure(raid, state, next, def.attack, events);
     return;
   }
+  raider.breaking = false;
   raider.step = { to: next, frac: spare };
   if (spare === 0) walk(raider, raider, state.cols, stride);
 }
@@ -426,6 +461,52 @@ export function raidersLeft(raid: RaidState): number {
 /** Time until the stronghold falls, or null while it is not being occupied. */
 export function occupationLeftMs(raid: RaidState): number | null {
   return raid.occupiedMs > 0 ? Math.max(0, RAID_RULES.occupationMs - raid.occupiedMs) : null;
+}
+
+/** Time until a fortress skill can be used again; 0 when it is ready. */
+export function skillCooldownMs(raid: RaidState, skillId: string): number {
+  return Math.max(0, (raid.skillReadyAtMs.get(skillId) ?? 0) - raid.clockMs);
+}
+
+/**
+ * Use a fortress skill. Returns what it did, for the renderer, or null if it is
+ * refused: still cooling down, or nobody there it would do anything for. A
+ * refused skill stays ready.
+ */
+export function castSkill(
+  raid: RaidState,
+  state: FortressState,
+  skillId: string
+): RaidEvent[] | null {
+  const skill = FORTRESS_SKILLS[skillId];
+  if (!skill || raid.outcome || skillCooldownMs(raid, skillId) > 0) return null;
+  const events = applySkill(raid, state, skill);
+  if (events.length === 0) return null;
+  raid.skillReadyAtMs.set(skillId, raid.clockMs + skill.cooldownMs);
+  return events;
+}
+
+function applySkill(
+  raid: RaidState,
+  state: FortressState,
+  { effect }: FortressSkillDef
+): RaidEvent[] {
+  const events: RaidEvent[] = [];
+  if (effect.kind === 'strike') {
+    const hold = strongholdAt(raid, state);
+    for (const raider of raid.raiders) {
+      if (raider.hp <= 0 || cellsApart(raider, hold) > effect.range) continue;
+      hurtRaider(raider, effect.damage, false, events);
+    }
+  } else {
+    for (const f of raid.fighters) {
+      if (f.hp <= 0 || f.hp >= f.maxHp) continue;
+      const amount = Math.min(f.maxHp * effect.share, f.maxHp - f.hp);
+      f.hp += amount;
+      events.push({ type: 'heroHealed', heroId: f.hero.id, amount });
+    }
+  }
+  return events;
 }
 
 /**

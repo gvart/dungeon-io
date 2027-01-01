@@ -25,7 +25,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
   raider: {
     id: 'raider',
     name: 'Raider',
-    hp: 70,
+    hp: 60,
     attack: 6,
     attackIntervalMs: 1000,
     moveSpeed: 1,
@@ -54,6 +54,10 @@ export const RAID_RULES = {
   critMultiplier: 2,
   /** How far from the post (cells) a guard goes to fight. */
   guardRange: 4,
+  /** Heroes without a post go for raiders this close (cells) to the stronghold... */
+  defendRange: 5,
+  /** ...and wait for them no farther from it than this. */
+  gatherRange: 2,
   /** Raiders need a start at least this many steps from the stronghold. */
   minApproach: 8,
   /** How long raiders must hold the undefended stronghold to take it. */

@@ -30,6 +30,7 @@ export class Button extends Phaser.GameObjects.Container {
   private nineUp?: Phaser.GameObjects.NineSlice;
   private ninePressed?: Phaser.GameObjects.NineSlice;
   private gfx?: Phaser.GameObjects.Graphics;
+  private label?: Phaser.GameObjects.Text;
   private readonly btnW: number;
   private readonly btnH: number;
   /** Armed once a press starts on this button; survives a stray pointerout. */
@@ -85,7 +86,7 @@ export class Button extends Phaser.GameObjects.Container {
       this.drawIcon(icon, config.icon, variant === 'primary' ? HEX.bg : HEX.gold);
       this.add(icon);
     } else {
-      const label = scene.add
+      this.label = scene.add
         .text(0, hasArt ? -2 : 0, config.label, {
           fontFamily: FONT_FAMILY,
           fontSize: FONT.button,
@@ -93,7 +94,7 @@ export class Button extends Phaser.GameObjects.Container {
           fontStyle: variant === 'primary' ? 'bold' : 'normal',
         })
         .setOrigin(0.5);
-      this.add(label);
+      this.add(this.label);
     }
 
     this.setSize(this.btnW, this.btnH);
@@ -130,6 +131,12 @@ export class Button extends Phaser.GameObjects.Container {
     this.on('pointerupoutside', (p: Phaser.Input.Pointer) => this.resolveTap(p));
 
     scene.add.existing(this);
+  }
+
+  /** Change the text of a button without an icon. */
+  setLabel(label: string): this {
+    this.label?.setText(label);
+    return this;
   }
 
   /** A disabled button is dimmed and ignores taps. */
