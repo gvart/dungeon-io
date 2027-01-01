@@ -18,6 +18,7 @@ import {
 import { commandMove } from '../systems/task';
 import { HudScene, type HudPort } from './HudScene';
 import { type Arrow, MapView, type Pawn } from './MapView';
+import type { NumberAt } from './numbers';
 import { createTestFight, type TestFight } from './testFight';
 
 const STEP_MS = 100;
@@ -273,7 +274,7 @@ class StyleTest implements HudPort {
       } else if (event.type === 'structureHit') {
         const { cols } = this.fight.state;
         const at = { x: (event.cell % cols) + 0.5, z: Math.floor(event.cell / cols) + 0.5 };
-        this.number(at, `${Math.round(event.damage)}`, 'mist');
+        this.number(at, { key: `cell ${event.cell}`, amount: event.damage, colour: 'mist' });
       } else if (event.type === 'heroHit' || event.type === 'raiderHit') {
         const ours = event.type === 'heroHit';
         const id = ours ? event.heroId : event.raiderId;
@@ -283,25 +284,29 @@ class StyleTest implements HudPort {
         sums.set(id, sum);
       } else if (event.type === 'heroHealed') {
         const s = this.shown.get(event.heroId);
-        if (s) this.number(s.to, `+${Math.round(event.amount)}`, 'heal');
+        if (s) {
+          const { amount } = event;
+          this.number(s.to, {
+            key: `heal ${event.heroId}`,
+            amount,
+            before: '+',
+            colour: 'heal',
+          });
+        }
       }
     }
     for (const [id, { damage, colour }] of sums) {
       const s = this.shown.get(id);
       if (!s) continue;
       s.flashMs = FLASH_MS;
-      const text = `${Math.round(damage)}${colour === 'goldLight' ? '!' : ''}`;
-      this.number({ x: s.to.x + s.off.x, z: s.to.z + s.off.z }, text, colour);
+      const after = colour === 'goldLight' ? '!' : undefined;
+      const at = { x: s.to.x + s.off.x, z: s.to.z + s.off.z };
+      this.number(at, { key: id, amount: damage, after, colour });
     }
   }
 
-  private number(
-    at: { x: number; z: number },
-    text: string,
-    colour: 'mist' | 'theirsLight' | 'goldLight' | 'paper' | 'heal'
-  ): void {
-    const p = this.view.screenAt(at.x, 1.7, at.z);
-    this.hud.showNumber(p.x, p.y, text, colour);
+  private number(at: Point, what: Omit<NumberAt, 'x' | 'y'>): void {
+    this.hud.showNumber({ ...what, ...this.view.screenAt(at.x, 1.7, at.z) });
   }
 
   private age(dtMs: number): void {

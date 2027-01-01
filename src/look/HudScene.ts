@@ -1,5 +1,13 @@
 import Phaser from 'phaser';
 import { FORTRESS_SKILL_IDS, FORTRESS_SKILLS } from '../data/fortressSkills';
+import {
+  addNumber,
+  heightOf,
+  NUMBER_MS,
+  type NumberAt,
+  type RisingNumber,
+  textOf,
+} from './numbers';
 import { PALETTE } from './palette';
 
 /**
@@ -122,14 +130,6 @@ function pixelText(
   });
 }
 
-interface FloatingNumber {
-  text: Phaser.GameObjects.Text;
-  x: number;
-  y: number;
-  age: number;
-}
-const NUMBER_MS = 800;
-
 export class HudScene extends Phaser.Scene {
   private top!: Phaser.GameObjects.Container;
   private raiders!: Phaser.GameObjects.Text;
@@ -138,7 +138,8 @@ export class HudScene extends Phaser.Scene {
   private readonly skills = new Map<string, PixelButton>();
   private result!: Phaser.GameObjects.Container;
   private resultText!: Phaser.GameObjects.Text;
-  private numbers: FloatingNumber[] = [];
+  private numbers: RisingNumber[] = [];
+  private readonly labels = new Map<RisingNumber, Phaser.GameObjects.Text>();
   private touch: { x: number; y: number; moved: boolean } | null = null;
   private pinch = 0;
 
@@ -233,14 +234,22 @@ export class HudScene extends Phaser.Scene {
     this.touch = { x: p.x, y: p.y, moved: true };
   }
 
-  /** A number that rises from a place on the screen. */
-  showNumber(x: number, y: number, text: string, colour: keyof typeof PALETTE): void {
-    const label = pixelText(this, text, 20, colour).setOrigin(0.5).setDepth(-0.5);
-    label.setStroke(PALETTE.ink, 4);
-    // Several at one place at once: each next one starts higher.
-    const same = this.numbers.filter((n) => n.age < 150 && Math.abs(n.x - x) < 26);
-    while (same.some((n) => Math.abs(n.y - y) < 18)) y -= 18;
-    this.numbers.push({ text: label, x, y, age: 0 });
+  /** A number that rises from a place on the screen, or counts into the one there. */
+  showNumber(at: NumberAt): void {
+    const n = addNumber(this.numbers, at);
+    let label = this.labels.get(n);
+    if (!label) {
+      label = pixelText(this, '', 20, n.colour).setOrigin(0.5).setDepth(-0.5);
+      label.setStroke(PALETTE.ink, 4);
+      this.labels.set(n, label);
+    }
+    label.setText(textOf(n)).setColor(PALETTE[n.colour]);
+    this.placeNumber(n, label);
+  }
+
+  /** Whole pixels only, so that the dots stay square. */
+  private placeNumber(n: RisingNumber, label: Phaser.GameObjects.Text): void {
+    label.setPosition(Math.round(n.x), Math.round(heightOf(n)));
   }
 
   show(state: HudState): void {
@@ -260,13 +269,17 @@ export class HudScene extends Phaser.Scene {
   }
 
   update(_time: number, dt: number): void {
-    for (const n of this.numbers) {
-      n.age += dt;
-      // Whole pixels only, so that the dots stay square.
-      n.text.setPosition(Math.round(n.x), Math.round(n.y - (n.age / NUMBER_MS) * 30));
-      if (n.age >= NUMBER_MS) n.text.destroy();
+    for (const [n, label] of this.labels) {
+      n.ageMs += dt;
+      n.sinceMs += dt;
+      if (n.ageMs < NUMBER_MS) {
+        this.placeNumber(n, label);
+      } else {
+        label.destroy();
+        this.labels.delete(n);
+      }
     }
-    this.numbers = this.numbers.filter((n) => n.age < NUMBER_MS);
+    this.numbers = this.numbers.filter((n) => n.ageMs < NUMBER_MS);
     this.port.tick(dt);
   }
 }
