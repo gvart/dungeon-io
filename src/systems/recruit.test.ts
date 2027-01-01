@@ -3,6 +3,7 @@ import { createInitialFortress, placeStructure } from './grid';
 import { type TerrainType } from './terrain';
 import {
   acceptArrival,
+  alignRecruitClock,
   ARRIVAL_INTERVAL_MS,
   ARRIVAL_VISIBLE_MS,
   createRecruitState,
@@ -72,5 +73,57 @@ describe('accept / reject', () => {
     tickRecruit(rs, s, ARRIVAL_INTERVAL_MS);
     rejectArrival(rs);
     expect(rs.pending).toBeNull();
+  });
+});
+
+describe('alignRecruitClock', () => {
+  it('brings an arrival from an old clock to within a minute', () => {
+    const s = createInitialFortress(1);
+    const rs = createRecruitState(42);
+    rs.nextArrivalMs = 3_600_000;
+    alignRecruitClock(rs, 0);
+    let clock = 0;
+    while (!rs.pending && clock < 120_000) tickRecruit(rs, s, (clock += 100));
+    expect(clock).toBeLessThanOrEqual(60_000);
+  });
+
+  it('lets a visitor from an old clock wait at most 30 s more', () => {
+    const s = createInitialFortress(1);
+    const rs = createRecruitState(42);
+    tickRecruit(rs, s, 3_600_000);
+    alignRecruitClock(rs, 0);
+    tickRecruit(rs, s, ARRIVAL_VISIBLE_MS - 1);
+    expect(rs.pending).not.toBeNull();
+    tickRecruit(rs, s, ARRIVAL_VISIBLE_MS);
+    expect(rs.pending).toBeNull();
+  });
+
+  it('changes nothing while the same clock goes on', () => {
+    const s = createInitialFortress(1);
+    const rs = createRecruitState(42);
+    // Over many arrivals, as the jitter differs each time.
+    for (let clock = 0; clock < 1_200_000; clock += 100) {
+      tickRecruit(rs, s, clock);
+      const before = structuredClone(rs);
+      alignRecruitClock(rs, clock);
+      expect(rs).toEqual(before);
+    }
+    expect(rs.counter).toBeGreaterThan(10);
+  });
+
+  it('keeps the order of recruits for a seed', () => {
+    const s = createInitialFortress(1);
+    const names = (reloadAfterEach: boolean): string[] => {
+      const rs = createRecruitState(7);
+      const seen: string[] = [];
+      for (let clock = 0; seen.length < 5; clock += 100) {
+        tickRecruit(rs, s, clock);
+        if (!rs.pending) continue;
+        seen.push(acceptArrival(rs)!.name);
+        if (reloadAfterEach) alignRecruitClock(rs, (clock = 0));
+      }
+      return seen;
+    };
+    expect(names(true)).toEqual(names(false));
   });
 });

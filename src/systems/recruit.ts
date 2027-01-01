@@ -37,8 +37,10 @@ export interface RecruitState {
   pending: Arrival | null;
 }
 
-/** Sim-time between arrivals. */
+/** Shortest sim-time between arrivals. */
 export const ARRIVAL_INTERVAL_MS = 45_000;
+/** Seeded extra time, so that the cadence isn't perfectly regular. */
+const ARRIVAL_JITTER_MS = 15_000;
 /** How long a candidate waits before wandering off. */
 export const ARRIVAL_VISIBLE_MS = 30_000;
 
@@ -80,9 +82,23 @@ export function tickRecruit(rs: RecruitState, state: FortressState, simClockMs: 
   rs.pending = { id: hero.id, hero, expiresAtMs: simClockMs + ARRIVAL_VISIBLE_MS };
 
   rs.counter += 1;
-  // Next arrival, with a little seeded jitter so cadence isn't perfectly regular.
-  const jitter = Math.floor(rnd() * 15_000);
+  const jitter = Math.floor(rnd() * ARRIVAL_JITTER_MS);
   rs.nextArrivalMs = simClockMs + ARRIVAL_INTERVAL_MS + jitter;
+}
+
+/**
+ * Bring a loaded recruit state in line with the clock it goes on with. Its times
+ * are on the clock of the session that saved them, and that clock starts at 0
+ * again with every page load. No wait is ever longer than the longest normal one,
+ * so times farther ahead than that are from another clock and are pulled in;
+ * times on the running clock are left exactly as they are.
+ */
+export function alignRecruitClock(rs: RecruitState, simClockMs: number): void {
+  const latest = simClockMs + ARRIVAL_INTERVAL_MS + ARRIVAL_JITTER_MS;
+  rs.nextArrivalMs = Math.min(rs.nextArrivalMs, latest);
+  if (rs.pending) {
+    rs.pending.expiresAtMs = Math.min(rs.pending.expiresAtMs, simClockMs + ARRIVAL_VISIBLE_MS);
+  }
 }
 
 /** Accept the pending candidate, returning its hero (caller adds to roster). */
