@@ -449,7 +449,7 @@ function tickRaider(
     if (raider.cooldownMs > 0) return;
     raider.breaking = true;
     raider.cooldownMs = def.attackIntervalMs;
-    hitStructure(raid, state, next, def.attack, events);
+    hitStructure(raid, state, next, def.attack * (def.structureFactor ?? 1), events);
     return;
   }
   raider.breaking = false;
