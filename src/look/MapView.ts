@@ -26,6 +26,7 @@ import {
 } from 'three';
 import { type FortressState, getCell, isCleared } from '../systems/grid';
 import { terrainAt, type TerrainType } from '../systems/terrain';
+import { type BorderCell, borderCells } from './border';
 import { buildModel, type ModelArrays, type ModelName, MODELS, type Skin } from './models';
 import { type Colour, PALETTE } from './palette';
 import { noise, paint, TEXELS, TEXTURE_NAMES } from './pixelArt';
@@ -160,6 +161,7 @@ uniform vec4 flat_; // a flat colour instead of the skin, where a is 1
 uniform vec3 dusk;
 uniform vec3 haze;
 uniform float far; // z where the haze begins
+uniform vec2 land; // the map is 0 to here, the forest beyond it lies in haze
 uniform bool seeThrough;
 in vec2 vUv;
 flat in int vSkin;
@@ -178,7 +180,9 @@ void main() {
   c = mix(c, vec3(1.0, 0.96, 0.86), vFlash);
   c = mix(c, flat_.rgb, flat_.a);
   float edge = max(smoothstep(-0.3, -2.4, vWorld.y), 0.45 * smoothstep(far, far - 7.0, vWorld.z));
-  colour = vec4(mix(c, haze, floor(edge * 8.0) / 8.0), 1.0);
+  vec2 past = max(-vWorld.xz, vWorld.xz - land);
+  edge = max(edge, 0.3 + 0.16 * max(past.x, past.y) - step(max(past.x, past.y), 0.0));
+  colour = vec4(mix(c, haze, floor(clamp(edge, 0.0, 1.0) * 8.0) / 8.0), 1.0);
 }`;
 
 /** Flat dark blots for shadows, in the same hard pixels. */
@@ -306,6 +310,7 @@ export class MapView {
   private readonly blots: InstancedMesh;
   private readonly bars: InstancedMesh;
   private readonly barValues: InstancedBufferAttribute;
+  private readonly border: BorderCell[];
   private readonly fixedBlots: Matrix4[] = [];
   private readonly dusk = new Vector3(1, 1, 1);
   /** Point on the ground in the middle of the screen, and how many cells fit across. */
@@ -318,6 +323,7 @@ export class MapView {
     private readonly state: FortressState,
     private readonly terrain: readonly TerrainType[]
   ) {
+    this.border = borderCells(terrain, state.cols, state.rows);
     this.renderer = new WebGLRenderer({ antialias: false, powerPreference: 'low-power' });
     // Palette colours go to the screen as they are.
     this.renderer.outputColorSpace = 'srgb-linear';
@@ -345,7 +351,7 @@ export class MapView {
       tower: fixed('tower'),
       keep: fixed('keep'),
       stronghold: fixed('stronghold', 1),
-      tree: fixed('tree'),
+      tree: fixed('tree', cells + this.border.length),
       rock: fixed('rock'),
       arrow: new Crowd(this.scene, 'arrow', 64, [solid, outline], 8),
       // The part of a pawn that something hides comes first and shows through it.
@@ -360,7 +366,7 @@ export class MapView {
       ),
     };
     this.scene.add(new Mesh(this.buildGround(), this.material({ side: DoubleSide })));
-    this.blots = this.createBlots(cells + 96);
+    this.blots = this.createBlots(cells + this.border.length + 96);
     this.barValues = new InstancedBufferAttribute(new Float32Array(96 * 3), 3);
     this.bars = this.createBars();
     this.target.set(state.cols / 2, 0, state.rows / 2);
@@ -390,6 +396,7 @@ export class MapView {
         dusk: { value: this.dusk },
         haze: { value: rgb('haze') },
         far: { value: 3 },
+        land: { value: new Vector2(this.state.cols, this.state.rows) },
         seeThrough: { value: o.hidden ?? false },
       },
     });
@@ -419,65 +426,66 @@ export class MapView {
       });
       m.index.push(first, first + 1, first + 2, first, first + 2, first + 3);
     };
-    const wet = (c: number, r: number): boolean =>
-      c >= 0 && c < cols && r >= 0 && r < rows && this.terrain[r * cols + c] === 'water';
+    const land = new Map<string, string>();
+    for (const { col, row, type } of this.border) land.set(`${col},${row}`, type);
     for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const type = terrainAt(this.terrain, cols, c, r);
-        const y = type === 'water' ? -WATER_DEPTH : 0;
-        const skin: Skin =
-          type === 'water'
-            ? 'water'
-            : type === 'road'
-              ? 'dirt'
-              : (c + r) % 2 === 0
-                ? 'grass'
-                : 'grassB';
+      for (let c = 0; c < cols; c++) land.set(`${c},${r}`, terrainAt(this.terrain, cols, c, r));
+    }
+    for (const [cell, type] of land) {
+      const [c, r] = cell.split(',').map(Number);
+      const y = type === 'water' ? -WATER_DEPTH : 0;
+      const skin: Skin =
+        type === 'water'
+          ? 'water'
+          : type === 'road'
+            ? 'dirt'
+            : Math.abs(c + r) % 2 === 0
+              ? 'grass'
+              : 'grassB';
+      quad(
+        [
+          [c, y, r],
+          [c, y, r + 1],
+          [c + 1, y, r + 1],
+          [c + 1, y, r],
+        ],
+        [0, 1, 0],
+        [
+          [0, 0],
+          [0, 1],
+          [1, 1],
+          [1, 0],
+        ],
+        skin
+      );
+      // Banks: where this cell is higher than its neighbour, or the map ends.
+      for (const [dc, dr] of [
+        [0, 1],
+        [1, 0],
+        [-1, 0],
+        [0, -1],
+      ]) {
+        const next = land.get(`${c + dc},${r + dr}`);
+        const low = !next ? -3 : next === 'water' ? -WATER_DEPTH : 0;
+        if (low >= y) continue;
+        const [x0, z0] = [c + Math.max(0, dc), r + Math.max(0, dr)];
+        const [x1, z1] = [x0 + Math.abs(dr), z0 + Math.abs(dc)];
         quad(
           [
-            [c, y, r],
-            [c, y, r + 1],
-            [c + 1, y, r + 1],
-            [c + 1, y, r],
+            [x0, y, z0],
+            [x0, low, z0],
+            [x1, low, z1],
+            [x1, y, z1],
           ],
-          [0, 1, 0],
+          [dc, 0, dr],
           [
             [0, 0],
-            [0, 1],
-            [1, 1],
+            [0, y - low],
+            [1, y - low],
             [1, 0],
           ],
-          skin
+          'dirt'
         );
-        // Banks: where this cell is higher than its neighbour, or the map ends.
-        for (const [dc, dr] of [
-          [0, 1],
-          [1, 0],
-          [-1, 0],
-          [0, -1],
-        ]) {
-          const inside = c + dc >= 0 && c + dc < cols && r + dr >= 0 && r + dr < rows;
-          const low = !inside ? -3 : wet(c + dc, r + dr) ? -WATER_DEPTH : 0;
-          if (low >= y) continue;
-          const [x0, z0] = [c + Math.max(0, dc), r + Math.max(0, dr)];
-          const [x1, z1] = [x0 + Math.abs(dr), z0 + Math.abs(dc)];
-          quad(
-            [
-              [x0, y, z0],
-              [x0, low, z0],
-              [x1, low, z1],
-              [x1, y, z1],
-            ],
-            [dc, 0, dr],
-            [
-              [0, 0],
-              [0, y - low],
-              [1, y - low],
-              [1, 0],
-            ],
-            'dirt'
-          );
-        }
       }
     }
     return toGeometry(m);
@@ -574,6 +582,11 @@ export class MapView {
         else continue;
         blot(col + 0.1, row + 0.06, 0.96);
       }
+    }
+    for (const { col, row, type } of this.border) {
+      if (type !== 'tree') continue;
+      trees.push({ col, row });
+      blot(col + 0.1, row + 0.06, 0.96);
     }
     for (const id of STRUCTURE_MODELS) {
       this.crowds[id].set(standing[id], ({ col, row }, at) => {
