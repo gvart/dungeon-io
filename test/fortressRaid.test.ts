@@ -36,6 +36,59 @@ interface Internals {
   update(t: number, dt: number): void;
 }
 
+/** Where the parts of the scene keep what the tests look at. */
+interface Parts {
+  raid: {
+    raid: RaidState | null;
+    result: RaidResultPanel;
+    hint: Phaser.GameObjects.Text;
+    alert: Phaser.GameObjects.Text;
+    following: boolean;
+    raiderSprites: Map<string, unknown>;
+    skillBar: Internals['skillBar'];
+    stage: { footer: Record<string, Button> };
+    begin(): void;
+    end(): void;
+  };
+  mapInput: { gesture: string };
+}
+
+/** The scene with its raid and input parts laid out flat, as {@link Internals}. */
+function flatten(scene: Omit<Internals, 'raid'> & Parts): Internals {
+  const { raid: part, mapInput } = scene;
+  return {
+    state: scene.state,
+    heroWorld: scene.heroWorld,
+    hudText: scene.hudText,
+    cameras: scene.cameras,
+    input: scene.input,
+    update: (t, dt) => scene.update(t, dt),
+    get simClock() {
+      return scene.simClock;
+    },
+    get raid() {
+      return part.raid;
+    },
+    raidResult: part.result,
+    raidHint: part.hint,
+    raidAlert: part.alert,
+    get followRaid() {
+      return part.following;
+    },
+    set followRaid(on) {
+      part.following = on;
+    },
+    raiderSprites: part.raiderSprites,
+    footerButtons: Object.values(part.stage.footer),
+    skillBar: part.skillBar,
+    get gesture() {
+      return mapInput.gesture;
+    },
+    beginRaid: () => part.begin(),
+    endRaid: () => part.end(),
+  };
+}
+
 /** jsdom has no localStorage under this Node version. */
 function memoryStorage(): Storage {
   const items = new Map<string, string>();
@@ -76,10 +129,10 @@ async function boot(withStronghold: boolean): Promise<Internals> {
       callbacks: { postBoot: () => resolve() },
     });
   });
-  const scene = game.scene.getScene('Fortress') as unknown as Internals;
+  const scene = game.scene.getScene('Fortress') as unknown as Internals & Parts;
   for (let i = 0; i < 200 && !scene.heroWorld; i++) await new Promise((r) => setTimeout(r, 10));
   scene.update(0, 100);
-  return scene;
+  return flatten(scene);
 }
 
 /** Press and release a button at its center. */
