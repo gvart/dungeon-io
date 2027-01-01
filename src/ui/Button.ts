@@ -97,7 +97,9 @@ export class Button extends Phaser.GameObjects.Container {
 
     this.setSize(this.btnW, this.btnH);
     this.setInteractive({
-      hitArea: new Phaser.Geom.Rectangle(-this.btnW / 2, -this.btnH / 2, this.btnW, this.btnH),
+      // Phaser adds a container's display origin (half its size) before this test,
+      // so the area starts at 0,0 and not at the top-left corner around the center.
+      hitArea: new Phaser.Geom.Rectangle(0, 0, this.btnW, this.btnH),
       hitAreaCallback: Phaser.Geom.Rectangle.Contains,
       useHandCursor: true,
     });
