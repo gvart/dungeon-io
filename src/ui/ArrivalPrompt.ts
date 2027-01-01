@@ -97,7 +97,7 @@ export class ArrivalPrompt {
       height: 76,
       onClick: () => {},
     });
-    attack.setAlpha(0.4);
+    attack.setEnabled(false);
     this.root.add(attack);
   }
 

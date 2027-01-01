@@ -152,6 +152,8 @@ describe('raid in the Fortress scene', () => {
     for (const f of scene.raid!.fighters) f.hp = 0;
     play(scene, 200_000, () => scene.raid!.occupiedMs > 0);
     expect(scene.raidAlert.text).toBe('The fortress falls in 30');
+    tap(scene.skillBar.buttons.get('rally')!);
+    expect(scene.raidHint.text).toBe('Nobody is standing');
     play(scene, 31_000, () => scene.raidResult.isOpen());
     expect(scene.raid!.outcome).toBe('lost');
     expect(scene.raidAlert.text).toBe('');
@@ -178,18 +180,18 @@ describe('raid in the Fortress scene', () => {
     const scene = await boot(true);
     scene.beginRaid();
     const volley = scene.skillBar.buttons.get('volley')!;
+    const label = (): string => (volley as unknown as { label: { text: string } }).label.text;
     tap(volley);
     expect(scene.raidHint.text).toBe('No raider near the stronghold');
-    expect(volley.alpha).toBe(1);
+    expect(label()).toBe('Volley'); // no cooldown
     play(scene, 2100);
     expect(scene.raidHint.text).toBe('');
 
     const near = (): boolean => {
       tap(volley);
-      return volley.alpha < 1;
+      return label() !== 'Volley';
     };
     play(scene, 60_000, near);
-    const label = (): string => (volley as unknown as { label: { text: string } }).label.text;
     expect(label()).toBe('Volley 20');
     play(scene, 1000);
     expect(label()).toBe('Volley 19');
