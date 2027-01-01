@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { GAME_HEIGHT } from '../dimensions';
+import { GAME_HEIGHT, GAME_WIDTH } from '../dimensions';
 import { COLORS, FONT, FONT_FAMILY, HEX } from '../ui/theme';
 import { makeButton, type Button } from '../ui/Button';
 import { BuildPanel, type BuildSelection, PANEL_TOP } from '../ui/BuildPanel';
@@ -72,6 +72,8 @@ const TAP_MAX_MS = 350;
 const HEADER_BOTTOM = 150;
 /** Footer is pinned to the bottom of the device-aspect canvas. */
 const FOOTER_TOP = GAME_HEIGHT - 200;
+/** The health bar of a pawn in the top row reaches past the map edge: leave it room. */
+const MAP_INSETS = { top: HEADER_BOTTOM + 24, bottom: GAME_HEIGHT - FOOTER_TOP };
 /** Fixed simulation step (ms) — the deterministic world tick runs at 10 Hz. */
 const STEP_MS = 100;
 /** Max catch-up steps per frame; excess backlog is dropped (no spiral of death). */
@@ -177,6 +179,7 @@ export class FortressScene extends BaseScene {
 
     this.extraCameras.push(this.uiCamera);
     this.enter();
+    this.cameras.main.setBackgroundColor(HEX.outland);
 
     const mapW = this.state.cols * CELL;
     const mapH = this.state.rows * CELL;
@@ -211,7 +214,7 @@ export class FortressScene extends BaseScene {
       saveFortress(this.state);
     });
 
-    this.mapCam = new MapCamera(this.cameras.main, mapW, mapH);
+    this.mapCam = new MapCamera(this.cameras.main, mapW, mapH, MAP_INSETS);
     this.wireInput();
     this.buildUi();
     this.updateHud();
@@ -512,10 +515,12 @@ export class FortressScene extends BaseScene {
     const { raid } = this;
     if (!raid || raid.outcome) return;
     const events = castSkill(raid, this.state, skillId);
-    const { effect, refusal } = FORTRESS_SKILLS[skillId];
+    const { effect, refusal, refusalAllDown } = FORTRESS_SKILLS[skillId];
     if (!events) {
       this.skillBar.refuse(skillId);
-      this.refusal = { text: refusal, untilMs: raid.clockMs + REFUSAL_MS };
+      const standing = raid.fighters.some((f) => f.hp > 0);
+      const text = standing ? refusal : (refusalAllDown ?? refusal);
+      this.refusal = { text, untilMs: raid.clockMs + REFUSAL_MS };
       this.updateRaidHud();
       return;
     }
@@ -714,7 +719,10 @@ export class FortressScene extends BaseScene {
   // --- UI -----------------------------------------------------------------
 
   private buildUi(): void {
-    this.uiLayer.add(this.heading('Fortress', 60));
+    const backing = this.add.graphics();
+    backing.fillStyle(HEX.bg, 0.65);
+    backing.fillRect(0, 0, GAME_WIDTH, HEADER_BOTTOM);
+    this.uiLayer.add([backing, this.heading('Fortress', 60)]);
     this.hudText = this.add
       .text(this.cx, 116, '', { fontFamily: FONT_FAMILY, fontSize: FONT.body, color: COLORS.text })
       .setOrigin(0.5);

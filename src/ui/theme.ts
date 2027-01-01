@@ -30,8 +30,13 @@ export const HEX = {
   gridLine: 0x2b3550,
   selected: 0xf4d35e,
   invalid: 0xc0392b,
+  // The ground beyond the edge of the fortress map.
+  outland: 0x1f4a35,
   heroHealth: 0x5fd068,
   raiderHealth: 0xe8503a,
+  text: 0xe8ecf1,
+  // Multiplied into the plate of a disabled button.
+  disabledTint: 0x55606e,
 } as const;
 
 /**

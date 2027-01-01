@@ -90,7 +90,7 @@ export class BuildPanel {
     const padX = 16;
     const chipW = (PANEL_W - padX * 2 - gap * (cols - 1)) / cols;
     const chipH = 78;
-    const gridTop = PANEL_TOP + 140;
+    const gridTop = PANEL_TOP + 160;
     items.forEach((item, i) => {
       const c = i % cols;
       const r = Math.floor(i / cols);

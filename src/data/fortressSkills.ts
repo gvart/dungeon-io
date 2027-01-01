@@ -18,6 +18,8 @@ export interface FortressSkillDef {
   name: string;
   /** Shown when a tap is refused because the skill would do nothing. */
   refusal: string;
+  /** Shown instead when no hero is left standing, if that is the reason. */
+  refusalAllDown?: string;
   cooldownMs: number;
   effect: FortressSkillEffect;
 }
@@ -34,6 +36,7 @@ export const FORTRESS_SKILLS: Record<string, FortressSkillDef> = {
     id: 'rally',
     name: 'Rally',
     refusal: 'Nobody is hurt',
+    refusalAllDown: 'Nobody is standing',
     cooldownMs: 30_000,
     effect: { kind: 'heal', share: 0.3 },
   },
