@@ -6,7 +6,7 @@
 import Phaser from 'phaser';
 import { RAID_RULES } from '../data/enemies';
 import { FORTRESS_SKILLS } from '../data/fortressSkills';
-import { isHeroUp, pawnTurn, placeOf, type Point, spreadOut } from './motion';
+import { inRanks, isHeroUp, pawnTurn, placeOf, type Point } from './motion';
 import {
   castSkill,
   type Fighter,
@@ -26,6 +26,8 @@ const BLOW_MS = 380;
 const FLASH_MS = 160;
 const FALL_MS = 500;
 const ARROW_MS = 450;
+/** Longer than any rank stands behind, at one cell in ten ticks. */
+const TRAIL_TICKS = 30;
 const RESULTS = { won: 'Raid beaten!', lost: 'Fortress lost', withdrawn: 'They gave up' };
 
 /** What the eye sees of a unit between two ticks of the rules. */
@@ -41,6 +43,8 @@ interface Shown {
   fallMs: number;
   /** Where it stands beside its place, and where it should, if several share a cell. */
   off: Point;
+  /** The places it has come along lately, the newest last. */
+  trail: Point[];
   offGoal: Point;
 }
 
@@ -53,6 +57,7 @@ class StyleTest implements HudPort {
   private view!: MapView;
   private readonly shown = new Map<string, Shown>();
   private arrows: FlyingArrow[] = [];
+  private landing: { events: RaidEvent[]; inMs: number }[] = [];
   private acc = 0;
   private selected: string | null = null;
   /** The camera follows the fight until the player moves it. */
@@ -77,6 +82,7 @@ class StyleTest implements HudPort {
     this.host.prepend(this.view.canvas);
     this.shown.clear();
     this.arrows = [];
+    this.landing = [];
     this.acc = 0;
     this.selected = null;
     this.follow = true;
@@ -162,8 +168,17 @@ class StyleTest implements HudPort {
     const { raid, state } = this.fight;
     const events = castSkill(raid, state, skillId);
     if (!events) return;
-    if (skillId === 'volley') this.rainArrows(events);
-    this.react(events);
+    if (skillId !== 'volley') {
+      this.react(events);
+      return;
+    }
+    // The rules count the hits at once; the eye sees them when the arrows land.
+    this.rainArrows(events);
+    this.landing.push({ events, inMs: ARROW_MS });
+    for (const event of events) {
+      const s = event.type === 'raiderFell' ? this.shown.get(event.raiderId) : undefined;
+      if (s) s.fallMs = -ARROW_MS;
+    }
   }
 
   leave(): void {
@@ -213,6 +228,7 @@ class StyleTest implements HudPort {
           flashMs: 0,
           fallMs: 0,
           off: { x: 0, z: 0 },
+          trail: [at],
           offGoal: { x: 0, z: 0 },
         });
         return;
@@ -222,6 +238,7 @@ class StyleTest implements HudPort {
       s.to = at;
       s.walking = went > 0.001;
       s.walked += went;
+      if (s.walking) s.trail = [...s.trail.slice(-TRAIL_TICKS), at];
       // A cooldown that starts anew means that a blow was struck just now.
       if (cooldownMs > s.cooldownMs && cooldownMs > every - STEP_MS) s.blowMs = 0;
       s.cooldownMs = cooldownMs;
@@ -241,10 +258,15 @@ class StyleTest implements HudPort {
   /** Raiders who share a cell stand beside each other. */
   private spreadRaiders(): void {
     const up = this.fight.raid.raiders.filter((r) => r.hp > 0).map((r) => this.shown.get(r.id)!);
-    spreadOut(up.map((s) => s.to)).forEach((off, i) => (up[i].offGoal = off));
+    inRanks(up.map((s) => s.trail)).forEach((off, i) => (up[i].offGoal = off));
   }
 
   private react(events: readonly RaidEvent[]): void {
+    // Blows that fall together become one number, or nine raiders bury a hero in sixes.
+    const sums = new Map<
+      string,
+      { damage: number; colour: 'paper' | 'goldLight' | 'theirsLight' }
+    >();
     for (const event of events) {
       if (event.type === 'structureBroken') {
         this.view.syncStructures();
@@ -254,20 +276,22 @@ class StyleTest implements HudPort {
         this.number(at, `${Math.round(event.damage)}`, 'mist');
       } else if (event.type === 'heroHit' || event.type === 'raiderHit') {
         const ours = event.type === 'heroHit';
-        const s = this.shown.get(ours ? event.heroId : event.raiderId);
-        if (!s) continue;
-        s.flashMs = FLASH_MS;
-        const crit = event.type === 'raiderHit' && event.crit;
-        const text = `${Math.round(event.damage)}${crit ? '!' : ''}`;
-        this.number(
-          { x: s.to.x + s.off.x, z: s.to.z + s.off.z },
-          text,
-          ours ? 'theirsLight' : crit ? 'goldLight' : 'paper'
-        );
+        const id = ours ? event.heroId : event.raiderId;
+        const sum = sums.get(id) ?? { damage: 0, colour: ours ? 'theirsLight' : 'paper' };
+        sum.damage += event.damage;
+        if (event.type === 'raiderHit' && event.crit) sum.colour = 'goldLight';
+        sums.set(id, sum);
       } else if (event.type === 'heroHealed') {
         const s = this.shown.get(event.heroId);
         if (s) this.number(s.to, `+${Math.round(event.amount)}`, 'heal');
       }
+    }
+    for (const [id, { damage, colour }] of sums) {
+      const s = this.shown.get(id);
+      if (!s) continue;
+      s.flashMs = FLASH_MS;
+      const text = `${Math.round(damage)}${colour === 'goldLight' ? '!' : ''}`;
+      this.number({ x: s.to.x + s.off.x, z: s.to.z + s.off.z }, text, colour);
     }
   }
 
@@ -296,6 +320,11 @@ class StyleTest implements HudPort {
       s.off.x += (s.offGoal.x - s.off.x) * share;
       s.off.z += (s.offGoal.z - s.off.z) * share;
     }
+    for (const l of this.landing) {
+      l.inMs -= dtMs;
+      if (l.inMs <= 0) this.react(l.events);
+    }
+    this.landing = this.landing.filter((l) => l.inMs > 0);
     for (const a of this.arrows) {
       a.ageMs += dtMs;
       a.y = Math.max(0, 9 * (1 - Math.max(0, a.ageMs) / ARROW_MS));
@@ -341,7 +370,7 @@ class StyleTest implements HudPort {
         flash: s.flashMs / FLASH_MS,
         // Raiders come in bands: their bars only show once they are hurt.
         health: hp > 0 && (foes === theirs || hp < maxHp) ? hp / maxHp : null,
-        fallen: Math.min(1, s.fallMs / FALL_MS),
+        fallen: Math.min(1, Math.max(0, s.fallMs / FALL_MS)),
         selected: id === this.selected,
       };
       return [result];
@@ -355,7 +384,14 @@ class StyleTest implements HudPort {
 
   /** For measuring from outside the page. */
   stats(): object {
-    return { ...this.view.stats(), clockMs: this.fight.raid.clockMs };
+    const { raid } = this.fight;
+    const { x, z } = this.shown.get(raid.fighters[0].hero.id)!.to;
+    return {
+      ...this.view.stats(),
+      clockMs: raid.clockMs,
+      outcome: raid.outcome,
+      firstHero: this.view.screenAt(x, 0.5, z),
+    };
   }
 }
 

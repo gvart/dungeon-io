@@ -104,7 +104,7 @@ class PixelButton extends Phaser.GameObjects.Container {
       g.fillStyle(hex(light)).fillRect(2, 2, w - 4, 2);
       g.fillStyle(hex(dark)).fillRect(2, h - 5, w - 4, 3);
     }
-    this.content.setAlpha(filled > 0 ? 0.65 : 1);
+    this.label?.setColor(PALETTE[this.main && filled === 0 ? 'ink' : 'paper']);
   }
 }
 
@@ -237,6 +237,9 @@ export class HudScene extends Phaser.Scene {
   showNumber(x: number, y: number, text: string, colour: keyof typeof PALETTE): void {
     const label = pixelText(this, text, 20, colour).setOrigin(0.5).setDepth(-0.5);
     label.setStroke(PALETTE.ink, 4);
+    // Several at one place at once: each next one starts higher.
+    const same = this.numbers.filter((n) => n.age < 150 && Math.abs(n.x - x) < 26);
+    while (same.some((n) => Math.abs(n.y - y) < 18)) y -= 18;
     this.numbers.push({ text: label, x, y, age: 0 });
   }
 

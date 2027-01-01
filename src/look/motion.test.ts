@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pawnTurn, placeOf, spreadOut } from './motion';
+import { inRanks, pawnTurn, placeOf } from './motion';
 
 describe('placeOf', () => {
   it('stands in the middle of its cell', () => {
@@ -32,20 +32,19 @@ describe('pawnTurn', () => {
   });
 });
 
-describe('spreadOut', () => {
-  it('keeps nine units on one cell apart, and near their place', () => {
-    const off = spreadOut(Array.from({ length: 9 }, () => ({ x: 4.5, z: 4.5 })));
+describe('inRanks', () => {
+  const trail = [0, 1, 2, 3].map((z) => ({ x: 4.5, z: z + 0.5 }));
+  it('keeps nine units on one cell apart, none ahead of its place', () => {
+    const off = inRanks(Array.from({ length: 9 }, () => trail));
     off.forEach((a, i) => {
-      expect(Math.hypot(a.x, a.z)).toBeLessThan(0.7);
-      for (const b of off.slice(i + 1))
-        expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThan(0.25);
+      expect(a.z).toBeLessThanOrEqual(0);
+      expect(Math.hypot(a.x, a.z)).toBeLessThan(1.5);
+      for (const b of off.slice(i + 1)) {
+        expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThan(0.5);
+      }
     });
   });
-  it('gives everybody on a cell of their own the first place', () => {
-    const [a, b] = spreadOut([
-      { x: 1.5, z: 1.5 },
-      { x: 2.5, z: 1.5 },
-    ]);
-    expect(a).toEqual(b);
+  it('leaves everybody on a cell of their own in its middle', () => {
+    for (const off of inRanks([trail, trail.slice(0, 3)])) expect(Math.hypot(off.x, off.z)).toBe(0);
   });
 });

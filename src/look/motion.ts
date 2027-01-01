@@ -50,29 +50,40 @@ export function pawnTurn(
   return turn + around * 0.25;
 }
 
-/** Places for units that share a cell, the first one nearly in its middle. */
-const SLOTS: readonly Point[] = [
-  { x: 0.02, z: 0.08 },
-  { x: -0.4, z: -0.02 },
-  { x: 0.42, z: -0.06 },
-  { x: -0.2, z: -0.36 },
-  { x: 0.24, z: -0.4 },
-  { x: -0.24, z: 0.42 },
-  { x: 0.22, z: 0.44 },
-  { x: 0.5, z: 0.36 },
-  { x: -0.52, z: 0.36 },
-];
+const ABREAST = 3;
+const SIDE_STEP = 0.56;
+const RANK_STEP = 0.62;
+
+/** The place `distance` cells back along a trail (newest place last), and the way on from there. */
+function backAlong(trail: readonly Point[], distance: number): { at: Point; way: Point } {
+  let way = { x: 0, z: 1 };
+  for (let i = trail.length - 1; i > 0; i--) {
+    const [a, b] = [trail[i - 1], trail[i]];
+    const length = Math.hypot(b.x - a.x, b.z - a.z);
+    if (length === 0) continue;
+    way = { x: (b.x - a.x) / length, z: (b.z - a.z) / length };
+    if (distance <= length) {
+      return { at: { x: b.x - way.x * distance, z: b.z - way.z * distance }, way };
+    }
+    distance -= length;
+  }
+  return { at: trail[0], way };
+}
 
 /**
  * How far each unit stands off its place, so that a band on one cell looks like a
- * band. The rules let any number share a cell; this is only for the eye.
+ * band: three abreast, the next rank behind them on the way they came. The rules
+ * let any number share a cell; this is only for the eye.
  */
-export function spreadOut(places: readonly Point[]): Point[] {
+export function inRanks(trails: readonly (readonly Point[])[]): Point[] {
   const taken = new Map<string, number>();
-  return places.map(({ x, z }) => {
-    const cell = `${Math.floor(x)},${Math.floor(z)}`;
+  return trails.map((trail) => {
+    const here = trail[trail.length - 1];
+    const cell = `${Math.floor(here.x)},${Math.floor(here.z)}`;
     const nth = taken.get(cell) ?? 0;
     taken.set(cell, nth + 1);
-    return SLOTS[nth % SLOTS.length];
+    const { at, way } = backAlong(trail, Math.floor(nth / ABREAST) * RANK_STEP);
+    const side = [0, -1, 1][nth % ABREAST] * SIDE_STEP;
+    return { x: at.x - way.z * side - here.x, z: at.z + way.x * side - here.z };
   });
 }

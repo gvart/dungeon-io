@@ -72,7 +72,7 @@ const STRONGHOLD_SIZE = 1.25;
 const PAST_TOP = 4;
 const WATER_DEPTH = 0.2;
 const MIN_WIDE = 6;
-const MAX_WIDE = 16;
+const MAX_WIDE = 11;
 
 const skinId = (skin: Skin): number =>
   skin.startsWith('#')
