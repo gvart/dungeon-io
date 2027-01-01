@@ -4,6 +4,12 @@ import { GAME_HEIGHT, GAME_WIDTH } from '../../dimensions';
 /** Time scale of a camera glide: most of the way is covered in twice this. */
 const GLIDE_MS = 350;
 
+/** Height (design px) of the UI that always covers the top and bottom of the map. */
+export interface MapInsets {
+  top: number;
+  bottom: number;
+}
+
 /**
  * Pan/zoom controller for the map camera. Owns bounds and zoom clamping; the
  * scene drives it from its pointer/gesture state machine via the primitive
@@ -11,6 +17,9 @@ const GLIDE_MS = 350;
  *
  * `MIN_ZOOM` is derived from the map/viewport ratio so the map always covers the
  * screen — otherwise `setBounds` clamping fights an over-zoomed-out camera.
+ *
+ * The map can be panned past its top and bottom edge by the insets, so that its
+ * outer rows can always be brought out from under the UI.
  */
 export class MapCamera {
   readonly minZoom: number;
@@ -18,12 +27,12 @@ export class MapCamera {
 
   constructor(
     private readonly cam: Phaser.Cameras.Scene2D.Camera,
-    mapWidth: number,
-    mapHeight: number
+    private readonly mapWidth: number,
+    private readonly mapHeight: number,
+    private readonly insets: MapInsets
   ) {
     this.minZoom = Math.max(GAME_WIDTH / mapWidth, GAME_HEIGHT / mapHeight);
-    cam.setBounds(0, 0, mapWidth, mapHeight);
-    cam.setZoom(Phaser.Math.Clamp(1, this.minZoom, this.maxZoom));
+    this.setZoom(Phaser.Math.Clamp(1, this.minZoom, this.maxZoom));
     cam.centerOn(mapWidth / 2, mapHeight / 2);
   }
 
@@ -45,10 +54,18 @@ export class MapCamera {
   zoomBy(factor: number, sx: number, sy: number): void {
     const target = Phaser.Math.Clamp(this.cam.zoom * factor, this.minZoom, this.maxZoom);
     if (target === this.cam.zoom) return;
-    const before = this.cam.getWorldPoint(sx, sy);
-    this.cam.setZoom(target);
-    const after = this.cam.getWorldPoint(sx, sy);
-    this.cam.scrollX += before.x - after.x;
-    this.cam.scrollY += before.y - after.y;
+    // Not by `getWorldPoint`: until the next frame it mixes the old zoom with the new.
+    const shift = 1 / this.cam.zoom - 1 / target;
+    this.cam.scrollX += (sx - this.cam.width / 2) * shift;
+    this.cam.scrollY += (sy - this.cam.height / 2) * shift;
+    this.setZoom(target);
+  }
+
+  /** The insets are fixed on the screen, so the bounds in the world follow the zoom. */
+  private setZoom(zoom: number): void {
+    const top = this.insets.top / zoom;
+    const bottom = this.insets.bottom / zoom;
+    this.cam.setZoom(zoom);
+    this.cam.setBounds(0, -top, this.mapWidth, this.mapHeight + top + bottom);
   }
 }

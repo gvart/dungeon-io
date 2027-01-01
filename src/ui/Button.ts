@@ -30,6 +30,7 @@ export class Button extends Phaser.GameObjects.Container {
   private nineUp?: Phaser.GameObjects.NineSlice;
   private ninePressed?: Phaser.GameObjects.NineSlice;
   private gfx?: Phaser.GameObjects.Graphics;
+  private icon?: Phaser.GameObjects.Graphics;
   private label?: Phaser.GameObjects.Text;
   private readonly btnW: number;
   private readonly btnH: number;
@@ -38,6 +39,7 @@ export class Button extends Phaser.GameObjects.Container {
   /** Current pressed *visual* state (decoupled from `armed`). */
   private pressedVisual = false;
   private enabled = true;
+  private iconKind?: ButtonIcon;
   private readonly onClick: () => void;
 
   constructor(scene: Phaser.Scene, config: ButtonConfig) {
@@ -82,20 +84,20 @@ export class Button extends Phaser.GameObjects.Container {
     }
 
     if (config.icon) {
-      const icon = scene.add.graphics();
-      this.drawIcon(icon, config.icon, variant === 'primary' ? HEX.bg : HEX.gold);
-      this.add(icon);
+      this.icon = scene.add.graphics();
+      this.iconKind = config.icon;
+      this.add(this.icon);
     } else {
       this.label = scene.add
         .text(0, hasArt ? -2 : 0, config.label, {
           fontFamily: FONT_FAMILY,
           fontSize: FONT.button,
-          color: variant === 'primary' ? COLORS.bg : COLORS.text,
           fontStyle: variant === 'primary' ? 'bold' : 'normal',
         })
         .setOrigin(0.5);
       this.add(this.label);
     }
+    this.paintFace();
 
     this.setSize(this.btnW, this.btnH);
     this.setInteractive({
@@ -139,11 +141,26 @@ export class Button extends Phaser.GameObjects.Container {
     return this;
   }
 
-  /** A disabled button is dimmed and ignores taps. */
+  /** A disabled button goes dark but stays readable, and ignores taps. */
   setEnabled(enabled: boolean): this {
+    if (this.enabled === enabled) return this;
     this.enabled = enabled;
-    this.setAlpha(enabled ? 1 : 0.45);
+    this.paintFace();
     return this;
+  }
+
+  /** Dark label on the light plates, light label on a darkened or drawn one. */
+  private paintFace(): void {
+    const light = !this.nineUp || !this.enabled;
+    for (const plate of [this.nineUp, this.ninePressed]) {
+      if (this.enabled) plate?.clearTint();
+      else plate?.setTint(HEX.disabledTint);
+    }
+    this.gfx?.setAlpha(this.enabled ? 1 : 0.6);
+    this.label?.setColor(light ? COLORS.text : COLORS.bg);
+    if (this.icon && this.iconKind) {
+      this.drawIcon(this.icon, this.iconKind, light ? HEX.text : HEX.bg);
+    }
   }
 
   /** Settle a release: fire onClick when armed and released within the hit area. */

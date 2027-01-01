@@ -1,5 +1,5 @@
 import { GAME_HEIGHT } from '../dimensions';
-import { FONT } from '../ui/theme';
+import { COLORS, FONT, FONT_FAMILY } from '../ui/theme';
 import { makeButton } from '../ui/Button';
 import { BaseScene } from './BaseScene';
 
@@ -26,10 +26,10 @@ export class MainMenuScene extends BaseScene {
     });
 
     this.add
-      .text(this.cx, GAME_HEIGHT - 60, 'Phase 2 — fortress & build mode', {
-        fontFamily: 'sans-serif',
+      .text(this.cx, GAME_HEIGHT - 60, 'Build. Defend. Hold out.', {
+        fontFamily: FONT_FAMILY,
         fontSize: FONT.small,
-        color: '#5c6773',
+        color: COLORS.muted,
       })
       .setOrigin(0.5);
   }
