@@ -11,6 +11,8 @@ export type HeroCommand = 'move' | 'guard' | 'assist' | 'gather';
 export interface HeroPanelConfig {
   onCommand: (cmd: HeroCommand) => void;
   onPromote: () => void;
+  /** Asked for twice in a row: the hero shall leave for good. */
+  onSendAway: () => void;
   onClose: () => void;
 }
 
@@ -20,6 +22,11 @@ export const HERO_PANEL_TOP = 660 + BOTTOM_SHIFT;
 const PANEL_BOTTOM = 1070 + BOTTOM_SHIFT;
 const PANEL_X = 12;
 const PANEL_W = 696;
+/** Height of the lower row of buttons. */
+const LOWER_H = 82;
+
+/** The second tap counts only after this, so that a double tap sends nobody away. */
+const CONFIRM_AFTER_MS = 600;
 
 const COMMANDS: Array<{ id: HeroCommand; title: string; sub: string }> = [
   { id: 'move', title: 'Move', sub: 'walk to' },
@@ -41,6 +48,11 @@ export class HeroPanel {
   private readonly taskText: Phaser.GameObjects.Text;
   private readonly commandChips = new Map<HeroCommand, Chip>();
   private readonly promoteChip: Chip;
+  private readonly sendAwayChip: Chip;
+  /** When "Send away" was tapped for the first time, or null. */
+  private askedAt: number | null = null;
+  private maySendAway = true;
+  private inRaid = false;
   private opened = false;
   private armed: HeroCommand | null = null;
   private hero: Hero | null = null;
@@ -102,24 +114,44 @@ export class HeroPanel {
       this.root.add(chip);
     });
 
+    const lowerY = rowY + 104;
     this.promoteChip = new Chip(scene, {
       x: PANEL_X + padX + 110,
-      y: rowY + 96,
+      y: lowerY,
       w: 220,
-      h: 60,
+      h: LOWER_H,
       title: 'Promote',
       sub: '',
       onTap: () => cfg.onPromote(),
     });
     this.root.add(this.promoteChip);
 
+    this.sendAwayChip = new Chip(scene, {
+      x: PANEL_X + padX + 340,
+      y: lowerY,
+      w: 200,
+      h: LOWER_H,
+      title: 'Send away',
+      sub: '',
+      onTap: () => {
+        const { now } = scene.time;
+        if (this.askedAt === null) {
+          this.askedAt = now;
+          this.refreshSendAway();
+        } else if (now - this.askedAt >= CONFIRM_AFTER_MS) {
+          cfg.onSendAway();
+        }
+      },
+    });
+    this.root.add(this.sendAwayChip);
+
     const close: Button = makeButton(scene, {
       x: PANEL_W - 120,
-      y: rowY + 96,
+      y: lowerY,
       label: 'Close',
       variant: 'secondary',
       width: 200,
-      height: 60,
+      height: LOWER_H,
       onClick: () => cfg.onClose(),
     });
     this.root.add(close);
@@ -143,6 +175,7 @@ export class HeroPanel {
     this.hero = hero;
     this.opened = true;
     this.armed = null;
+    this.askedAt = null;
     this.root.setVisible(true);
     this.refresh();
   }
@@ -154,8 +187,17 @@ export class HeroPanel {
     this.root.setVisible(false);
   }
 
-  /** During a raid heroes cannot be sent to work, only moved and posted. */
+  /** The last hero cannot be sent away. */
+  setMaySendAway(may: boolean): void {
+    this.maySendAway = may;
+    this.refreshSendAway();
+  }
+
+  /** During a raid heroes cannot be sent to work or away, only moved and posted. */
   setWorkEnabled(enabled: boolean): void {
+    this.inRaid = !enabled;
+    this.askedAt = null;
+    this.refreshSendAway();
     if (!enabled && (this.armed === 'assist' || this.armed === 'gather')) this.clearArmed();
     this.commandChips.get('assist')?.setEnabled(enabled);
     this.commandChips.get('gather')?.setEnabled(enabled);
@@ -175,12 +217,24 @@ export class HeroPanel {
     this.taskText.setText(`Task: ${h.task.kind}`);
     this.promoteChip.setEnabled(canPromote(h)).setSub(canPromote(h) ? 'ready' : `Lv ${h.level}`);
     this.refreshArmed();
+    this.refreshSendAway();
   }
 
   private arm(cmd: HeroCommand, onCommand: (c: HeroCommand) => void): void {
     this.armed = this.armed === cmd ? null : cmd;
+    this.askedAt = null;
+    this.refreshSendAway();
     this.refreshArmed();
     if (this.armed) onCommand(this.armed);
+  }
+
+  private refreshSendAway(): void {
+    const asked = this.askedAt !== null;
+    this.sendAwayChip
+      .setEnabled(this.maySendAway && !this.inRaid)
+      .setSelected(asked)
+      .setTitle(asked ? 'Really?' : 'Send away')
+      .setSub(asked ? 'tap again: for good' : this.maySendAway ? '' : 'last hero');
   }
 
   private refreshArmed(): void {

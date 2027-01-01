@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { COLORS, FONT, FONT_FAMILY, HEX } from './theme';
-import { makeButton } from './Button';
+import { type Button, makeButton } from './Button';
 import { type Hero, heroStats } from '../systems/hero';
 
 export interface ArrivalPromptConfig {
@@ -22,6 +22,8 @@ export class ArrivalPrompt {
   readonly root: Phaser.GameObjects.Container;
   private readonly nameText: Phaser.GameObjects.Text;
   private readonly statsText: Phaser.GameObjects.Text;
+  private readonly acceptButton: Button;
+  private readonly reasonText: Phaser.GameObjects.Text;
   private opened = false;
 
   constructor(scene: Phaser.Scene, cfg: ArrivalPromptConfig) {
@@ -62,20 +64,28 @@ export class ArrivalPrompt {
         lineSpacing: 4,
       })
       .setOrigin(0.5);
-    this.root.add([this.nameText, this.statsText]);
+    this.reasonText = scene.add
+      .text(w / 2, ARRIVAL_TOP + 182, '', {
+        fontFamily: FONT_FAMILY,
+        fontSize: FONT.small,
+        color: COLORS.gold,
+        align: 'center',
+        wordWrap: { width: pw - 60 },
+      })
+      .setOrigin(0.5);
+    this.root.add([this.nameText, this.statsText, this.reasonText]);
 
     const btnY = ARRIVAL_BOTTOM - 50;
-    this.root.add(
-      makeButton(scene, {
-        x: w / 2 - 200,
-        y: btnY,
-        label: 'Accept',
-        variant: 'primary',
-        width: 200,
-        height: 76,
-        onClick: () => cfg.onAccept(),
-      })
-    );
+    this.acceptButton = makeButton(scene, {
+      x: w / 2 - 200,
+      y: btnY,
+      label: 'Accept',
+      variant: 'primary',
+      width: 200,
+      height: 76,
+      onClick: () => cfg.onAccept(),
+    });
+    this.root.add(this.acceptButton);
     this.root.add(
       makeButton(scene, {
         x: w / 2,
@@ -116,6 +126,12 @@ export class ArrivalPrompt {
     );
     this.opened = true;
     this.root.setVisible(true);
+  }
+
+  /** Grey out Accept and say why, or allow it with null. */
+  setRefusal(reason: string | null): void {
+    this.acceptButton.setEnabled(reason === null);
+    if (this.reasonText.text !== (reason ?? '')) this.reasonText.setText(reason ?? '');
   }
 
   hide(): void {

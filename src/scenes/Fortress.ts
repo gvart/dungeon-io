@@ -36,6 +36,7 @@ import {
   tickRecruit,
 } from '../systems/recruit';
 import { type HeroWorld, loadHeroes, saveHeroes } from '../systems/heroSave';
+import { hasHeroPlace, noPlaceReason, sendAway } from '../systems/housing';
 import { isWalkable } from '../systems/pathfind';
 import { TerrainRenderer } from './fortress/TerrainRenderer';
 import { MapCamera } from './fortress/MapCamera';
@@ -414,7 +415,11 @@ export class FortressScene extends BaseScene {
   }
 
   private refreshArrival(): void {
-    const pending = this.heroWorld.recruit.pending;
+    const { heroes, recruit } = this.heroWorld;
+    const { pending } = recruit;
+    this.arrivalPrompt.setRefusal(
+      hasHeroPlace(this.state, heroes) ? null : noPlaceReason(this.state)
+    );
     if (pending && !this.arrivalPrompt.isOpen()) {
       this.arrivalPrompt.show(pending.hero);
     } else if (!pending && this.arrivalPrompt.isOpen()) {
@@ -428,6 +433,7 @@ export class FortressScene extends BaseScene {
 
   private selectHero(hero: Hero): void {
     this.selectedHeroId = hero.id;
+    this.heroPanel.setMaySendAway(this.heroWorld.heroes.length > 1);
     this.heroPanel.open(hero);
     this.syncHeroes();
   }
@@ -493,6 +499,7 @@ export class FortressScene extends BaseScene {
         if (this.buildPanel.isOpen()) this.toggleBuild();
       },
       onPromote: () => this.handlePromote(),
+      onSendAway: () => this.handleSendAway(),
       onClose: () => this.deselectHero(),
     });
     this.uiLayer.add(this.heroPanel.root);
@@ -588,6 +595,7 @@ export class FortressScene extends BaseScene {
   }
 
   private handleAcceptArrival(): void {
+    if (!hasHeroPlace(this.state, this.heroWorld.heroes)) return;
     const hero = acceptArrival(this.heroWorld.recruit);
     if (!hero) return;
     const { col, row } = this.spiralFreeCell((c, r) =>
@@ -596,11 +604,24 @@ export class FortressScene extends BaseScene {
     hero.col = col;
     hero.row = row;
     this.heroWorld.heroes.push(hero);
+    this.heroPanel.setMaySendAway(true);
     const sprite = new HeroSprite(this, hero, PAWN_RADIUS, this.heroAppearance.frameFor(hero.id));
     this.mapLayer.add(sprite);
     this.heroSprites.set(hero.id, sprite);
     this.arrivalPrompt.hide();
     this.syncHeroes();
+    saveHeroes(this.heroWorld);
+  }
+
+  private handleSendAway(): void {
+    const hero = this.selectedHero();
+    if (!hero || this.raid.isActive() || !sendAway(this.heroWorld.heroes, hero.id)) return;
+    this.heroSprites.get(hero.id)?.destroy();
+    this.heroSprites.delete(hero.id);
+    this.heroAppearance.release(hero.id);
+    this.deselectHero();
+    this.refreshArrival();
+    this.updateHud();
     saveHeroes(this.heroWorld);
   }
 
