@@ -180,7 +180,10 @@ export class BuildPanel {
       const def = getStructure(id);
       if (!def) continue;
       const locked = this.level < def.requiredLevel;
-      chip.setEnabled(!locked).setSub(locked ? `Lv ${def.requiredLevel}` : `${def.cost}`);
+      const places = def.heroPlaces ? `   +${def.heroPlaces} hero` : '';
+      chip
+        .setEnabled(!locked)
+        .setSub((locked ? `Lv ${def.requiredLevel}` : `${def.cost}`) + places);
     }
 
     if (this.level >= MAX_LEVEL) {

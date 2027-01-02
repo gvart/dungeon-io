@@ -53,4 +53,13 @@ export class HeroAppearances {
     this.assigned.set(id, frame);
     return frame;
   }
+
+  /** The hero has left: the tile is free for somebody else. */
+  release(id: string): void {
+    const frame = this.assigned.get(id);
+    this.assigned.delete(id);
+    if (frame !== undefined && ![...this.assigned.values()].includes(frame)) {
+      this.used.delete(frame);
+    }
+  }
 }

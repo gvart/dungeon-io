@@ -42,6 +42,8 @@ export interface StructureDef {
   removable?: boolean;
   /** Whether heroes can walk through this cell (gates). Absent = blocks pathing. */
   passable?: boolean;
+  /** Places for heroes it adds once finished (see `heroPlaces.ts`). */
+  heroPlaces?: number;
   /** Fill color for the drawn fallback (HEX number). */
   fillColor: number;
   /** Texture key for sprite art (drawn fallback used if absent). */
@@ -113,9 +115,10 @@ export const STRUCTURES: Record<string, StructureDef> = {
     cost: 70,
     requiredLevel: 3,
     hp: 120,
+    heroPlaces: 1,
     fillColor: 0x9e7b4f,
     texKey: 'struct-stronghold',
-    desc: 'A fortified inner hall. Requires level 3.',
+    desc: 'A fortified inner hall with room for one more hero. Requires level 3.',
   },
 };
 
