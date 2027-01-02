@@ -267,6 +267,18 @@ describe('raid in the Fortress scene', () => {
     expect(scene.skillBar.root.visible).toBe(true);
   }, 20000);
 
+  it('ends the run when the next wave is called but has nowhere to enter', async () => {
+    const scene = await boot(true);
+    scene.beginRaid();
+    winWave(scene);
+    play(scene, 1000);
+    const { cells } = scene.state;
+    cells.forEach((cell, i) => (cells[i] = cell ?? { structureId: 'wall' }));
+    tap(scene.nextWave);
+    expect(scene.run!.over).toBe(true);
+    expect(await results()).toContain('Waves beaten');
+  }, 20000);
+
   it('draws heroes on one cell apart, before a run and in a break, the lower in front', async () => {
     const scene = await boot(true);
     const [a, b] = scene.heroWorld.heroes;

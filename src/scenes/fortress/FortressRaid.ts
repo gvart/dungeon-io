@@ -204,7 +204,12 @@ export class FortressRaid {
   /** A tap on "Next wave now". */
   private hurry(): void {
     const { run } = this;
-    if (!run || !callNextWave(run, this.stage.state, this.stage.terrain)) return;
+    if (!run) return;
+    if (!callNextWave(run, this.stage.state, this.stage.terrain)) {
+      // No wave can come any more, say for want of open ground to enter on.
+      if (run.over) this.finish(run);
+      return;
+    }
     this.acc = 0;
     this.showWave(run);
   }
