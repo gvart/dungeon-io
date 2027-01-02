@@ -73,6 +73,17 @@ describe('findPath', () => {
     expect(findPath(s, t, 0, 0, 5, 5)).toBeNull();
   });
 
+  it('leads out of a building placed on the start, but not through the next one', () => {
+    const s = createInitialFortress(1);
+    const t = grass(s);
+    for (const [c, r] of [[2, 2], [3, 2]]) placeStructure(s, t, c, r, 'wall'); // prettier-ignore
+    const path = findPath(s, t, 2, 2, 4, 2)!;
+    expect(path).toHaveLength(5);
+    expect(path).not.toContain(indexOf(s, 3, 2));
+    expect(findPath(s, t, 2, 2, 2, 2)).toBeNull();
+    expect(findPath(s, t, 0, 0, 2, 2)).toBeNull();
+  });
+
   it('is deterministic (same path each call)', () => {
     const s = createInitialFortress(1);
     const t = grass(s);
