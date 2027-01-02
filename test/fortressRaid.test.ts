@@ -6,6 +6,7 @@ import { GAME_HEIGHT, GAME_WIDTH } from '../src/dimensions';
 import { FortressScene } from '../src/scenes/Fortress';
 import { createInitialFortress, type FortressState, indexOf } from '../src/systems/grid';
 import type { HeroWorld } from '../src/systems/heroSave';
+import { buyRank, loadMeta, payForRun } from '../src/systems/meta';
 import { isWalkable } from '../src/systems/pathfind';
 import type { RaidState } from '../src/systems/raid';
 import { loadFortress, saveFortress } from '../src/systems/save';
@@ -683,6 +684,31 @@ describe('raid in the Fortress scene', () => {
     expect(scene.run).toMatchObject({ over: true, wave: 1, beaten: 1 });
     expect(await results()).toContain('You gave up the run');
     expect(loadBestRun()!.waves).toBe(1);
+  }, 20000);
+
+  it('pays crowns once as a run ends, and nothing for a reload', async () => {
+    payForRun(3);
+    buyRank('hardy');
+    payForRun(5);
+    let scene = await boot(true);
+    scene.beginRaid();
+    expect(scene.run!.ranks).toEqual({ hardy: 1, sharp: 0 });
+    winWave(scene);
+    expect(loadMeta().crowns).toBe(5);
+
+    game.destroy(true);
+    scene = await bootPage();
+    expect(scene.run).toMatchObject({ beaten: 1, ranks: { hardy: 1, sharp: 0 } });
+    expect(loadMeta().crowns).toBe(5);
+    tap(scene.giveUp);
+    play(scene, 600);
+    tap(scene.giveUp);
+    expect(await results()).toContain('+1, now 6');
+
+    game.destroy(true); // a reload on the screen with the results
+    scene = await bootPage();
+    expect(scene.run).toBeNull();
+    expect(loadMeta().crowns).toBe(6);
   }, 20000);
 
   it('shows the fall, once, when the answer to "Really?" comes just too late', async () => {

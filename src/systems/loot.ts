@@ -12,6 +12,7 @@ import { LOOT, type RarityId } from '../data/loot';
 import type { FortressState } from './grid';
 import { type Hero, heroStats } from './hero';
 import { isStanding } from './morale';
+import type { Ranks } from './meta';
 import type { Fighter } from './raid';
 import { mulberry32 } from './rng';
 import { withFind, withSupper, type Worn, type WornInRun } from './worn';
@@ -22,7 +23,10 @@ export type LootCard =
   | { kind: 'secondWind'; heroId: string }
   | { kind: 'resources'; amount: number };
 
-/** How much a hero is worth in a fight: blows dealt times blows taken. */
+/**
+ * How much a hero is worth in a fight: blows dealt times blows taken. The ranks
+ * bought with crowns are left out, as they raise everybody alike.
+ */
 function power(hero: Hero, worn?: Worn): number {
   const { hp, attack, critPct } = heroStats(hero, worn);
   return hp * attack * (1 + (Math.min(critPct, 100) / 100) * (RAID_RULES.critMultiplier - 1));
@@ -90,10 +94,11 @@ export function findChange(
   hero: Hero,
   worn: Worn | undefined,
   gearId: string,
-  rarity: RarityId
+  rarity: RarityId,
+  ranks?: Ranks
 ): DerivedStats {
-  const was = heroStats(hero, worn);
-  const change = heroStats(hero, withFind(worn, { gearId, rarity }));
+  const was = heroStats(hero, worn, ranks);
+  const change = heroStats(hero, withFind(worn, { gearId, rarity }), ranks);
   for (const stat of Object.keys(change) as Array<keyof DerivedStats>) change[stat] -= was[stat];
   return change;
 }
@@ -103,7 +108,8 @@ export function takeCard(
   card: LootCard,
   fighters: readonly Fighter[],
   worn: WornInRun,
-  state: FortressState
+  state: FortressState,
+  ranks?: Ranks
 ): void {
   if (card.kind === 'resources') {
     state.resources += card.amount;
@@ -112,7 +118,7 @@ export function takeCard(
       if (!isStanding(f)) continue;
       const fed = withSupper(worn.get(f.hero.id));
       worn.set(f.hero.id, fed);
-      f.maxHp = heroStats(f.hero, fed).hp;
+      f.maxHp = heroStats(f.hero, fed, ranks).hp;
       f.hp = Math.min(f.maxHp, f.hp + f.maxHp * LOOT.supperHeal);
     }
   } else {
@@ -124,10 +130,10 @@ export function takeCard(
     }
     const old = worn.get(f.hero.id);
     // Not `f.maxHp`: that is still the one from before a level won with this wave.
-    const was = heroStats(f.hero, old).hp;
+    const was = heroStats(f.hero, old, ranks).hp;
     const now = withFind(old, { gearId: card.gearId, rarity: card.rarity });
     worn.set(f.hero.id, now);
-    const { hp, attack, critPct, moveSpeed } = heroStats(f.hero, now);
+    const { hp, attack, critPct, moveSpeed } = heroStats(f.hero, now, ranks);
     // New armor helps at once, instead of showing a hero as hurt.
     f.hp = Math.min(hp, f.hp + Math.max(0, hp - was));
     Object.assign(f, { maxHp: hp, attack, critPct, moveSpeed });

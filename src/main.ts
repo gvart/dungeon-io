@@ -5,6 +5,7 @@ import { PreloadScene } from './scenes/Preload';
 import { MainMenuScene } from './scenes/MainMenu';
 import { FortressScene } from './scenes/Fortress';
 import { ResultsScene } from './scenes/Results';
+import { UpgradesScene } from './scenes/Upgrades';
 
 const config: Phaser.Types.Core.GameConfig = {
   type: Phaser.AUTO,
@@ -20,7 +21,7 @@ const config: Phaser.Types.Core.GameConfig = {
   },
   // Pixel-art friendly defaults; flip to false later if using smooth art.
   pixelArt: false,
-  scene: [BootScene, PreloadScene, MainMenuScene, FortressScene, ResultsScene],
+  scene: [BootScene, PreloadScene, MainMenuScene, FortressScene, ResultsScene, UpgradesScene],
 };
 
 // Boot only when the real mount point exists. This keeps unit tests safe: they

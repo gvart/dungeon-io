@@ -1,10 +1,11 @@
+import { loadMeta } from '../systems/meta';
 import { makeButton } from '../ui/Button';
 import { COLORS, FONT, FONT_FAMILY } from '../ui/theme';
 import { BaseScene } from './BaseScene';
 import type { RunResult } from './fortress/FortressRaid';
 
 const PANEL_W = 600;
-const PANEL_H = 420;
+const PANEL_H = 492;
 const ROW_H = 72;
 
 /** Minutes and seconds, as `7:05`. */
@@ -21,7 +22,7 @@ export class ResultsScene extends BaseScene {
     super('Results');
   }
 
-  create({ run, best, isBest, gaveUp }: Partial<RunResult>): void {
+  create({ run, best, isBest, gaveUp, crowns = 0 }: Partial<RunResult>): void {
     this.enter();
     const top = this.cy - 300;
     this.heading(gaveUp ? 'You gave up the run' : 'The fortress has fallen', top - 90);
@@ -36,6 +37,7 @@ export class ResultsScene extends BaseScene {
           'Best run',
           best.waves > 0 ? `${wavesText(best.waves)}, ${clock(best.timeMs)}` : 'none yet',
         ],
+        ['Crowns', `+${crowns}, now ${loadMeta().crowns}`],
       ];
       rows.forEach(([name, value], i) => this.row(name, value, top + 62 + i * ROW_H));
       const note = isBest ? 'A new best run!' : 'Your heroes will recover.';
@@ -50,14 +52,22 @@ export class ResultsScene extends BaseScene {
 
     makeButton(this, {
       x: this.cx,
-      y: top + PANEL_H + 100,
+      y: top + PANEL_H + 76,
       label: 'Play again',
       variant: 'primary',
       onClick: () => this.goTo('Fortress', { startRun: true }),
     });
     makeButton(this, {
       x: this.cx,
-      y: top + PANEL_H + 220,
+      y: top + PANEL_H + 188,
+      label: 'Strengthen the fortress',
+      variant: 'secondary',
+      width: PANEL_W,
+      onClick: () => this.goTo('Upgrades'),
+    });
+    makeButton(this, {
+      x: this.cx,
+      y: top + PANEL_H + 300,
       label: 'To the fortress',
       variant: 'secondary',
       onClick: () => this.goTo('Fortress'),

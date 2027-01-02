@@ -4,6 +4,7 @@ import { COLORS, FONT, FONT_FAMILY, HEX } from './theme';
 import { Chip } from './Chip';
 import { makeButton, type Button } from './Button';
 import { canPromote, gearNames, type Hero, heroStats } from '../systems/hero';
+import type { Ranks } from '../systems/meta';
 import type { Worn } from '../systems/worn';
 
 /** A command the player can arm from the hero panel, then aim with a map tap. */
@@ -25,6 +26,8 @@ export interface HeroDuty {
   noOrders: string | null;
   /** What the hero has from cards, in place of their own gear. */
   worn?: Worn;
+  /** The upgrades that count for every hero. */
+  ranks?: Ranks;
   /** Whether heroes work now; during a fight they are only moved and posted. */
   canWork: boolean;
   /** Why the hero cannot be sent away, or null. */
@@ -231,7 +234,7 @@ export class HeroPanel {
     const h = this.hero;
     const stars = h.stars > 0 ? '  ' + '★'.repeat(h.stars) : '';
     this.nameText.setText(`${h.name}    Lv ${h.level}${stars}`);
-    const s = heroStats(h, this.duty.worn);
+    const s = heroStats(h, this.duty.worn, this.duty.ranks);
     this.statsText.setText(
       `HP ${Math.round(s.hp)}    ATK ${Math.round(s.attack)}    Crit ${Math.round(s.critPct)}%\n` +
         `Move ${s.moveSpeed.toFixed(2)}    Work ${s.workSpeed.toFixed(2)}    EXP ${Math.round(h.exp)}`

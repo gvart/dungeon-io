@@ -8,6 +8,7 @@
  * wave goes back to the break before it, and no time or reward counts twice.
  */
 
+import { type Ranks, readRanks } from './meta';
 import { isBreak, runFelled, type RunState } from './waves';
 import { readWorn, type Worn } from './worn';
 
@@ -33,6 +34,8 @@ export interface SavedRun {
   clockMs: number;
   /** Whether a card was still to be taken. */
   choosing?: boolean;
+  /** The upgrades the run began with; absent for none. */
+  ranks?: Ranks;
   fighters: SavedFighter[];
 }
 
@@ -57,6 +60,7 @@ export function saveRun(run: RunState): void {
     felled: runFelled(run),
     clockMs: run.clockMs,
     choosing: run.cards !== null,
+    ranks: run.ranks,
     fighters: run.raid.fighters.map(({ hero, hp, morale, fled }) => ({
       id: hero.id,
       hp: Math.max(0, hp),
@@ -78,13 +82,14 @@ export function loadRun(): SavedRun | null {
   try {
     const data: unknown = JSON.parse(localStorage.getItem(RUN_SAVE_KEY) ?? 'null');
     if (typeof data !== 'object' || data === null) return null;
-    const { v, seed, wave, beaten, felled, clockMs, choosing, fighters } = data as Record<
+    const { v, seed, wave, beaten, felled, clockMs, choosing, ranks, fighters } = data as Record<
       string,
       unknown
     >;
     if (v !== RUN_SAVE_VERSION) return null;
     if (![seed, wave, beaten, felled, clockMs].every(isCount)) return null;
     if (!Number.isInteger(wave) || (wave as number) < 1) return null;
+    if (ranks !== undefined && !readRanks(ranks)) return null;
     if (!Array.isArray(fighters) || !fighters.every(isSavedFighter)) return null;
     return {
       seed,
@@ -93,6 +98,7 @@ export function loadRun(): SavedRun | null {
       felled,
       clockMs,
       choosing: choosing === true,
+      ranks,
       fighters,
     } as SavedRun;
   } catch {

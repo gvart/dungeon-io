@@ -136,6 +136,14 @@ describe('what a card does', () => {
     expect(f.maxHp).toBe(heroStats(own).hp);
   });
 
+  it('does not heal by ranks either', () => {
+    const [f] = fighters(hero('a'));
+    f.hp = 10;
+    const sword: LootCard = { kind: 'gear', gearId: 'iron-sword', rarity: 'common', heroId: 'a' };
+    takeCard(sword, [f], new Map(), createInitialFortress(1), { hardy: 5, sharp: 0 });
+    expect(f.hp).toBe(10);
+  });
+
   it('brings the strongest hero who is out back with half health', () => {
     const team = fighters(hero('weak'), hero('strong', 1, 12), hero('here', 1, 15));
     team[0].hp = 0;
