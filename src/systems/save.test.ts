@@ -140,8 +140,20 @@ describe('saveFortress / loadFortress', () => {
     expect(getCell(loaded, 8, 11)).toEqual({ structureId: 'stronghold' });
     expect(getCell(loaded, 7, 10)).toEqual({ structureId: 'wall' });
     expect(getCell(loaded, 9, 10)).toEqual({ structureId: 'tower', build: 0.5 });
-    expect(localStorage.getItem(V2_KEY)).toBeNull();
+    loaded.resources = 86;
+    saveFortress(loaded);
     expect(loadFortress()).toEqual(loaded); // now from the new save
+    expect(localStorage.getItem(V2_KEY)).toBe(V2_SAVE);
+  });
+
+  it('goes back to the v2 save when the new one cannot be read, but not to a broken one', () => {
+    localStorage.setItem(V2_KEY, V2_SAVE);
+    localStorage.setItem(SAVE_KEY, '{ not json');
+    expect(loadFortress()).toMatchObject({ resources: 85, seed: 4242 });
+    localStorage.setItem(V2_KEY, '{ not json');
+    localStorage.setItem(SAVE_KEY, '{ not json');
+    expect(loadFortress()).toBeNull();
+    expect(localStorage.getItem(V2_KEY)).toBeNull();
   });
 
   it('keeps the v2 save while the new one cannot be written', () => {
