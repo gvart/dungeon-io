@@ -171,7 +171,8 @@ in float vFlash;
 out vec4 colour;
 
 void main() {
-  if (seeThrough && (int(gl_FragCoord.x) + int(gl_FragCoord.y)) % 2 == 0) discard;
+  // One dot in four stays open, so that the wall in front still counts as in front.
+  if (seeThrough && int(gl_FragCoord.x) % 2 == 0 && int(gl_FragCoord.y) % 2 == 0) discard;
   ivec2 dot_ = vSkin < ${TEXTURE_NAMES.length}
     ? ivec2(vSkin * ${TEXELS}, 0) + ivec2(mod(floor(vUv * ${TEXELS}.0 + 0.001), ${TEXELS}.0))
     : ivec2(${TEXTURE_NAMES.length * TEXELS} + (vSkin - ${TEXTURE_NAMES.length}) % ${TEXELS},
@@ -212,13 +213,14 @@ void main() {
   vAt = position.xy + 0.5;
   vBar = bar;
   vec4 at = viewMatrix * modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-  at.xy += position.xy * vec2(0.84, 0.17);
+  at.xy += position.xy * (bar.y > 0.5 ? vec2(0.6, 0.13) : vec2(0.96, 0.2));
   gl_Position = projectionMatrix * at;
 }`;
 const BAR_FRAGMENT = /* glsl */ `
 precision highp float;
 uniform vec3 ink;
 uniform vec3 gold;
+uniform vec3 paper;
 uniform vec3 ours;
 uniform vec3 theirs;
 uniform vec3 empty;
@@ -227,8 +229,10 @@ flat in vec3 vBar;
 out vec4 colour;
 void main() {
   bool rim = vAt.x < 0.05 || vAt.x > 0.95 || vAt.y < 0.24 || vAt.y > 0.76;
-  vec3 c = (vAt.x - 0.05) / 0.9 < vBar.x ? (vBar.y > 0.5 ? theirs : ours) : empty;
-  colour = vec4(rim ? (vBar.z > 0.5 ? gold : ink) : c, 1.0);
+  bool trouble = vBar.y < 0.5 && vBar.x < 0.35;
+  vec3 full = vBar.y > 0.5 || trouble ? theirs : ours;
+  vec3 c = (vAt.x - 0.05) / 0.9 < vBar.x ? full : empty;
+  colour = vec4(rim ? (vBar.z > 0.5 ? gold : trouble ? paper : ink) : c, 1.0);
 }`;
 
 function toGeometry(m: ModelArrays): BufferGeometry {
@@ -342,7 +346,15 @@ export class MapView {
       outline: OUTLINE,
       flat: 'ink',
     });
-    const hidden = (flat: Colour) => this.material({ pawn: true, flat, hidden: true });
+    // What something hides of a pawn shows through it, as a shape in the colour of its side.
+    const hidden = (flat: Colour) => this.material({ pawn: true, flat, hidden: true, holes: true });
+    const hiddenOutline = this.material({
+      pawn: true,
+      side: BackSide,
+      outline: OUTLINE,
+      flat: 'ink',
+      hidden: true,
+    });
     const cells = state.cols * state.rows;
     const fixed = (model: ModelName, room = cells) =>
       new Crowd(this.scene, model, room, [solid, outline], 1);
@@ -354,15 +366,22 @@ export class MapView {
       stronghold: fixed('stronghold', 1),
       tree: fixed('tree', cells + this.border.length),
       rock: fixed('rock'),
-      arrow: new Crowd(this.scene, 'arrow', 64, [solid, outline], 8),
-      // The part of a pawn that something hides comes first and shows through it.
-      hero: new Crowd(this.scene, 'hero', 32, [hidden('oursPale'), pawn, pawnOutline], 5, true),
+      arrow: new Crowd(this.scene, 'arrow', 64, [solid, outline], 9),
+      // Each layer of the heroes comes right after the same one of the raiders.
       raider: new Crowd(
         this.scene,
         'raider',
         64,
-        [hidden('theirsDeep'), pawn, pawnOutline],
+        [hiddenOutline, hidden('theirs'), pawn, pawnOutline],
         5,
+        true
+      ),
+      hero: new Crowd(
+        this.scene,
+        'hero',
+        32,
+        [hiddenOutline, hidden('oursLight'), pawn, pawnOutline],
+        5.5,
         true
       ),
     };
@@ -379,7 +398,9 @@ export class MapView {
     outline?: number;
     flat?: Colour;
     pawn?: boolean;
+    /** Only where something stands in front of it. */
     hidden?: boolean;
+    holes?: boolean;
   }): ShaderMaterial {
     const flat = o.flat ? rgb(o.flat) : new Vector3();
     return new ShaderMaterial({
@@ -398,7 +419,7 @@ export class MapView {
         haze: { value: rgb('haze') },
         far: { value: 3 },
         land: { value: new Vector2(this.state.cols, this.state.rows) },
-        seeThrough: { value: o.hidden ?? false },
+        seeThrough: { value: o.holes ?? false },
       },
     });
   }
@@ -536,6 +557,7 @@ export class MapView {
         uniforms: {
           ink: { value: rgb('ink') },
           gold: { value: rgb('gold') },
+          paper: { value: rgb('paper') },
           ours: { value: rgb('heal') },
           theirs: { value: rgb('theirsLight') },
           empty: { value: rgb('panelLight') },
@@ -643,11 +665,14 @@ export class MapView {
     this.blots.instanceMatrix.needsUpdate = true;
 
     n = 0;
-    pawns.forEach((p, i) => {
+    const bar = (p: Pawn, side: 0 | 1): void => {
       if (p.health === null || p.fallen > 0) return;
       this.bars.setMatrixAt(n, HELPER.matrix.identity().setPosition(p.x, 1.5, p.z));
-      this.barValues.setXYZ(n++, p.health, i < heroes.length ? 0 : 1, p.selected ? 1 : 0);
-    });
+      this.barValues.setXYZ(n++, p.health, side, p.selected ? 1 : 0);
+    };
+    // The heroes last, so that no raider's bar ever covers theirs.
+    for (const p of raiders) bar(p, 1);
+    for (const p of heroes) bar(p, 0);
     this.bars.count = n;
     this.bars.instanceMatrix.needsUpdate = true;
     this.barValues.needsUpdate = true;
