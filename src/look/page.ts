@@ -158,6 +158,7 @@ class StyleTest implements HudPort {
   }
 
   zoom(factor: number, x: number, y: number): void {
+    this.follow = false;
     this.view.zoomBy(factor, x, y);
   }
 
