@@ -222,7 +222,9 @@ function winWave(scene: Internals): void {
   scene.raid!.groups = [];
   for (const raider of scene.raid!.raiders) raider.hp = 0;
   play(scene, 100);
-  if (scene.run!.cards) scene.takeLoot(0);
+  // Not "Second wind": it would put a hero back on their feet whom a test wants fallen.
+  const { cards } = scene.run!;
+  if (cards) scene.takeLoot(cards.findIndex((card) => card.kind !== 'secondWind'));
 }
 
 /** Let real time pass until the Results scene shows; returns its texts. */
