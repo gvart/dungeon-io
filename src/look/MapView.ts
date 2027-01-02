@@ -287,6 +287,7 @@ void main() {
 const MARK_FRAGMENT = /* glsl */ `
 precision highp float;
 uniform sampler2D signs;
+uniform bool seeThrough;
 in vec2 vAt;
 flat in int vMark;
 out vec4 colour;
@@ -294,6 +295,10 @@ void main() {
   ivec2 dot_ = clamp(ivec2(floor(vAt * ${TEXELS}.0)), 0, ${TEXELS - 1});
   colour = texelFetch(signs, dot_ + ivec2(vMark * ${TEXELS}, 0), 0);
   if (colour.a < 0.5) discard;
+  if (!seeThrough) return;
+  // Behind something: as hidden figures, one dot in four open. Free cells are too many.
+  if (vMark == ${MARK_NAMES.indexOf('free')}) discard;
+  if (int(gl_FragCoord.x) % 2 == 0 && int(gl_FragCoord.y) % 2 == 0) discard;
 }`;
 
 function flatSquare(): BufferGeometry {
@@ -405,7 +410,7 @@ export class MapView {
   private readonly sites: Record<Buildable, Crowd[]>;
   /** For each structure one crowd per step of damage. */
   private readonly hurt: Record<StructureModel, Crowd[]>;
-  private readonly marks: InstancedMesh;
+  private readonly marks: InstancedMesh[];
   private readonly markNumbers: InstancedBufferAttribute;
   private readonly blots: InstancedMesh;
   private readonly bars: InstancedMesh;
@@ -655,7 +660,8 @@ export class MapView {
     return mesh;
   }
 
-  private createMarks(room: number): InstancedMesh {
+  /** The signs in plain sight, and the same ones where something stands in front of them. */
+  private createMarks(room: number): InstancedMesh[] {
     const width = MARK_NAMES.length * TEXELS;
     const data = new Uint8Array(width * TEXELS * 4);
     MARK_NAMES.forEach((name, m) => {
@@ -669,24 +675,26 @@ export class MapView {
     signs.needsUpdate = true;
     const g = flatSquare();
     g.setAttribute('mark', this.markNumbers);
-    const mesh = new InstancedMesh(
-      g,
+    const material = (hidden: boolean) =>
       new ShaderMaterial({
         glslVersion: GLSL3,
         vertexShader: MARK_VERTEX,
         fragmentShader: MARK_FRAGMENT,
+        depthFunc: hidden ? GreaterDepth : LessEqualDepth,
         depthWrite: false,
-        uniforms: { signs: { value: signs } },
-      }),
-      room
-    );
-    mesh.frustumCulled = false;
-    // Over the shadows, which are see-through, and under everything that stands.
-    mesh.renderOrder = 3.5;
-    mesh.material.transparent = true;
-    mesh.count = 0;
-    this.scene.add(mesh);
-    return mesh;
+        transparent: true,
+        uniforms: { signs: { value: signs }, seeThrough: { value: hidden } },
+      });
+    const meshes = [false, true].map((hidden) => new InstancedMesh(g, material(hidden), room));
+    for (const mesh of meshes) {
+      mesh.instanceMatrix = meshes[0].instanceMatrix;
+      mesh.frustumCulled = false;
+      // Over the shadows, which are see-through, and under everything that moves.
+      mesh.renderOrder = 3.5;
+      mesh.count = 0;
+      this.scene.add(mesh);
+    }
+    return meshes;
   }
 
   /** Show these signs on the ground, and no others. */
@@ -695,11 +703,11 @@ export class MapView {
     for (let i = 0; i < count; i++) {
       const { name, col, row, turn = 0 } = marks[i];
       HELPER.matrix.makeRotationY(turn).setPosition(col + 0.5, 0.016, row + 0.5);
-      this.marks.setMatrixAt(i, HELPER.matrix);
+      this.marks[0].setMatrixAt(i, HELPER.matrix);
       this.markNumbers.setX(i, MARK_NAMES.indexOf(name));
     }
-    this.marks.count = count;
-    this.marks.instanceMatrix.needsUpdate = true;
+    for (const mesh of this.marks) mesh.count = count;
+    this.marks[0].instanceMatrix.needsUpdate = true;
     this.markNumbers.needsUpdate = true;
   }
 
