@@ -13,6 +13,7 @@ import { generateTerrain } from '../src/systems/terrain';
 import type { Button } from '../src/ui/Button';
 import { ResultsScene } from '../src/scenes/Results';
 import { loadBestRun } from '../src/systems/bestRun';
+import { FIRST_LINES } from '../src/data/firstLines';
 import { loadRun, RUN_SAVE_KEY } from '../src/systems/runSave';
 import type { RunState } from '../src/systems/waves';
 
@@ -31,6 +32,7 @@ interface Internals {
   tapCell(col: number, row: number): void;
   selection: { mode: string };
   raidHint: Phaser.GameObjects.Text;
+  guide: Phaser.GameObjects.Text;
   hudText: Phaser.GameObjects.Text;
   raidAlert: Phaser.GameObjects.Text;
   followRaid: boolean;
@@ -111,6 +113,7 @@ function flatten(scene: Omit<Internals, 'raid' | 'run'> & Parts): Internals {
       return scene.selection;
     },
     raidHint: part.hint,
+    guide: scene.guide,
     raidAlert: part.alert,
     get followRaid() {
       return part.following;
@@ -225,7 +228,7 @@ afterEach(() => {
 describe('raid in the Fortress scene', () => {
   it('asks for a stronghold first', async () => {
     const scene = await boot(false);
-    expect(scene.raidHint.text).toBe('Build a stronghold first');
+    expect(scene.guide.text).toBe(FIRST_LINES.place);
     scene.beginRaid();
     expect(scene.raid).toBeNull();
   }, 20000);
@@ -545,6 +548,38 @@ describe('raid in the Fortress scene', () => {
     expect(localStorage.getItem(RUN_SAVE_KEY)).toBeNull();
     expect(scene.heroWorld.heroes).toHaveLength(3);
     expect(loadFortress()).not.toBeNull();
+  }, 20000);
+
+  it('leads a new player with one line at a time, and only once', async () => {
+    const scene = await boot(true);
+    expect(scene.guide.text).toBe(FIRST_LINES.raid);
+    const hold = scene.state.cells.find((c) => c)!;
+    hold.build = 0.5;
+    play(scene, 100);
+    expect(scene.guide.text).toBe(FIRST_LINES.rising);
+    play(scene, 60_000, () => hold.build === undefined);
+    play(scene, 100);
+    expect(scene.guide.text).toBe(FIRST_LINES.raid);
+    scene.beginRaid();
+    expect(scene.guide.text).toBe('');
+    winWave(scene);
+    play(scene, 100);
+    expect(scene.guide.text).toBe(FIRST_LINES.mend);
+    play(scene, 1000);
+    tap(scene.nextWave);
+    winWave(scene);
+    play(scene, 100);
+    expect(scene.guide.text).toBe('');
+    scene.state.level = 2;
+    play(scene, 200);
+    expect(scene.guide.text).toBe(FIRST_LINES.tower); // stays for this visit
+    game.destroy(true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const again = await bootPage();
+    again.state.level = 2;
+    play(again, 200);
+    expect(again.guide.text).toBe('');
   }, 20000);
 
   it('gives up in a fight only on a second, later tap', async () => {

@@ -136,6 +136,8 @@ export class FortressRaid {
   /** The camera follows the fight until the player moves the map. */
   private following = false;
   private acc = 0;
+  /** Whether a run could begin, as of the last look at the HUD outside of one. */
+  private ready = false;
 
   constructor(
     private readonly stage: RaidStage,
@@ -196,6 +198,16 @@ export class FortressRaid {
       Math.abs(p.x - GIVE_UP.x) <= GIVE_UP.width / 2 &&
       Math.abs(p.y - GIVE_UP.y) <= GIVE_UP.height / 2
     );
+  }
+
+  /** Whether a raid could begin now. */
+  canBegin(): boolean {
+    return this.ready;
+  }
+
+  /** The wave before the break that is under way, or null. */
+  breakAfterWave(): number | null {
+    return this.run && isBreak(this.run) ? this.run.wave : null;
   }
 
   /** The player took over the camera. */
@@ -567,14 +579,9 @@ export class FortressRaid {
       return;
     }
 
-    const ready = canStartRaid(state, this.stage.terrain);
-    const finished = state.cells.some(
-      (c) => c?.structureId === STRONGHOLD_ID && c.build === undefined
-    );
-    footer.raid.setEnabled(ready);
-    this.hint.setText(
-      ready ? '' : finished ? 'No way in for raiders: clear some trees' : 'Build a stronghold first'
-    );
+    this.ready = canStartRaid(state, this.stage.terrain);
+    footer.raid.setEnabled(this.ready);
+    this.hint.setText('');
   }
 
   /** The countdown to the fall of the fortress, or to the next wave. */
