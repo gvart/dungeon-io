@@ -18,6 +18,7 @@ import {
   isUnderConstruction,
   levelUp,
   placeStructure,
+  damageStructure,
   removeStructure,
   structureBuildProgress,
 } from './grid';
@@ -114,6 +115,15 @@ describe('removeStructure', () => {
     expect(removeStructure(s, 2, 2)).toBe(true);
     expect(getCell(s, 2, 2)).toBeNull();
     expect(s.resources).toBe(STARTING_RESOURCES);
+  });
+
+  it('refunds of a damaged structure only the share of its health', () => {
+    const s = createInitialFortress(1);
+    s.cells[indexOf(s, 2, 2)] = { structureId: 'gate' }; // 20 resources, 80 hp
+    expect(damageStructure(s, indexOf(s, 2, 2), 20)).toBe(false);
+    const before = s.resources;
+    removeStructure(s, 2, 2);
+    expect(s.resources).toBe(before + 15);
   });
 
   it('never removes the indestructible stronghold', () => {

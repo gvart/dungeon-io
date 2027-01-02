@@ -31,7 +31,7 @@ const CONFIRM_AFTER_MS = 600;
 const COMMANDS: Array<{ id: HeroCommand; title: string; sub: string }> = [
   { id: 'move', title: 'Move', sub: 'walk to' },
   { id: 'guard', title: 'Guard', sub: 'hold post' },
-  { id: 'assist', title: 'Assist', sub: 'build' },
+  { id: 'assist', title: 'Assist', sub: 'build, repair' },
   { id: 'gather', title: 'Gather', sub: 'harvest' },
 ];
 

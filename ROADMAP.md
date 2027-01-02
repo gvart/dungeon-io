@@ -107,8 +107,9 @@ reload, and everything persists.
 swing the outcome, and it resolves to win or loss (occupation).
 
 > Built: raiders, heroes who fight by themselves, Volley and Rally, win, occupation and
-> withdrawal (`src/systems/raid.ts`). Still to come: morale and desertion, skills of the
-> heroes themselves, heroes shooting from towers.
+> withdrawal, guards who shoot beside towers, blows over walls, lasting damage and repair
+> (`src/systems/raid.ts`). Still to come: morale and desertion, skills of the heroes
+> themselves.
 
 ---
 

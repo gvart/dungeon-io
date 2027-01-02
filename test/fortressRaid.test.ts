@@ -264,6 +264,48 @@ describe('raid in the Fortress scene', () => {
     expect(state.cells[site]).toBeNull();
   }, 20000);
 
+  it('marks the posts at a tower, and repairs in a break what a fight has damaged', async () => {
+    const scene = await boot(true);
+    const { marks, heroPanel, selectHero } = game.scene.getScene('Fortress') as unknown as {
+      marks: { root: Phaser.GameObjects.Graphics };
+      heroPanel: { armed: string | null };
+      selectHero(hero: unknown): void;
+    };
+    const drawn = (): number => marks.root.commandBuffer.length;
+    const { state, heroWorld } = scene;
+    const hero = heroWorld.heroes[0];
+    const site = state.cells.findIndex((c, i) => {
+      const [col, row] = [i % state.cols, Math.floor(i / state.cols)];
+      const taken = heroWorld.heroes.some((h) => h.col === col && h.row === row);
+      const terrain = generateTerrain(SEED, state.cols, state.rows);
+      const apart = Math.abs(col - hero.col) + Math.abs(row - hero.row);
+      return !c && !taken && apart === 2 && isWalkable(state, terrain, col, row);
+    });
+    state.cells[site] = { structureId: 'tower' };
+    scene.beginRaid();
+    winWave(scene);
+    expect(drawn()).toBe(0);
+
+    selectHero.call(game.scene.getScene('Fortress'), hero);
+    heroPanel.armed = 'guard';
+    scene.update(0, 100);
+    expect(drawn()).toBeGreaterThan(0);
+    heroPanel.armed = null;
+    scene.update(0, 100);
+    expect(drawn()).toBe(0);
+
+    state.cells[site]!.damage = 60;
+    scene.update(0, 100);
+    expect(drawn()).toBeGreaterThan(0);
+    heroPanel.armed = 'assist';
+    scene.tapCell(site % state.cols, Math.floor(site / state.cols));
+    expect(hero.task.kind).toBe('assistBuild');
+    play(scene, 15_000, () => hero.task.kind === 'idle');
+    expect(state.cells[site]).toEqual({ structureId: 'tower' });
+    scene.update(0, 100);
+    expect(drawn()).toBe(0);
+  }, 20000);
+
   it('pays for calling the next wave early', async () => {
     const scene = await boot(true);
     scene.beginRaid();
