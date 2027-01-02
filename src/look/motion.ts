@@ -81,8 +81,8 @@ export function walkTo(w: Walk, at: Point): void {
 }
 
 const ABREAST = 3;
-const SIDE_STEP = 0.56;
-const RANK_STEP = 0.62;
+const SIDE_STEP = 0.66;
+const RANK_STEP = 0.66;
 
 /** The place `distance` cells back along a trail (newest place last), and the way on from there. */
 function backAlong(trail: readonly Point[], distance: number): { at: Point; way: Point } {
