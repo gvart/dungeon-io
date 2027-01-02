@@ -5,10 +5,12 @@
  */
 import Phaser from 'phaser';
 import { RAID_RULES } from '../data/enemies';
+import { MORALE } from '../data/morale';
 import { FORTRESS_SKILLS } from '../data/fortressSkills';
 import { Battle } from './Battle';
 import { canDraw } from './canDraw';
-import { isHeroUp, placeOf } from './motion';
+import { placeOf } from './motion';
+import { isStanding, isWavering } from '../systems/morale';
 import { castSkill, type Fighter, raidersLeft, skillCooldownMs, tickRaid } from '../systems/raid';
 import { commandMove } from '../systems/task';
 import { HudScene, type HudPort } from './HudScene';
@@ -93,7 +95,7 @@ class StyleTest implements HudPort {
     for (const id of Object.keys(FORTRESS_SKILLS)) cooldowns[id] = skillCooldownMs(raid, id);
     this.hud.show({
       raidersLeft: raidersLeft(raid),
-      heroesUp: raid.fighters.filter(isHeroUp).length,
+      heroesUp: raid.fighters.filter(isStanding).length,
       cooldowns,
       result: raid.outcome && RESULTS[raid.outcome],
       hint: this.refusal.leftMs > 0 ? this.refusal.text : '',
@@ -107,7 +109,9 @@ class StyleTest implements HudPort {
       return;
     }
     const at = this.view.groundAt(x, y);
-    const mover = this.fight.raid.fighters.find((f) => f.hero.id === this.selected && f.hp > 0);
+    const mover = this.fight.raid.fighters.find(
+      (f) => f.hero.id === this.selected && isStanding(f)
+    );
     if (!at || !mover) return;
     const { state, terrain } = this.fight;
     if (commandMove(state, terrain, mover.hero, Math.floor(at.x), Math.floor(at.z))) {
@@ -119,7 +123,7 @@ class StyleTest implements HudPort {
   private heroNear(x: number, y: number): Fighter | null {
     let best: Fighter | null = null;
     let nearest = 26;
-    for (const f of this.fight.raid.fighters.filter(isHeroUp)) {
+    for (const f of this.fight.raid.fighters.filter(isStanding)) {
       const at = this.troupe.spot(f.hero.id);
       if (!at) continue;
       const p = this.view.screenAt(at.x, 0.5, at.z);
@@ -156,7 +160,7 @@ class StyleTest implements HudPort {
       // While a skill cools down its button says so itself.
       if (raid.outcome || skillCooldownMs(raid, skillId) > 0) return;
       const { refusal, refusalAllDown } = FORTRESS_SKILLS[skillId];
-      const text = raid.fighters.some(isHeroUp) ? refusal : (refusalAllDown ?? refusal);
+      const text = raid.fighters.some(isStanding) ? refusal : (refusalAllDown ?? refusal);
       this.refusal = { text, leftMs: REFUSAL_MS };
       return;
     }
@@ -180,17 +184,22 @@ class StyleTest implements HudPort {
   private members(): Member[] {
     const { raid, state } = this.fight;
     return [
-      ...raid.fighters.map(
-        (f): Member => ({
-          id: f.hero.id,
-          side: 'ours',
-          at: placeOf(f.hero, f.step ?? f.hero.task, state.cols),
-          hp: f.hp,
-          maxHp: f.maxHp,
-          cooldownMs: f.cooldownMs,
-          intervalMs: RAID_RULES.heroAttackIntervalMs,
-        })
-      ),
+      // Who has fled is not on the map any more.
+      ...raid.fighters
+        .filter((f) => !f.fled)
+        .map(
+          (f): Member => ({
+            id: f.hero.id,
+            side: 'ours',
+            at: placeOf(f.hero, f.step ?? f.hero.task, state.cols),
+            hp: f.hp,
+            maxHp: f.maxHp,
+            cooldownMs: f.cooldownMs,
+            intervalMs: RAID_RULES.heroAttackIntervalMs,
+            morale: f.morale / MORALE.max,
+            alarm: isWavering(f) || (isStanding(f) && f.fleeing),
+          })
+        ),
       ...raid.raiders.map(
         (r): Member => ({
           id: r.id,
@@ -225,12 +234,12 @@ class StyleTest implements HudPort {
   /** For measuring from outside the page. */
   stats(): object {
     const { raid } = this.fight;
-    const { x, z } = this.troupe.spot(raid.fighters[0].hero.id)!;
+    const first = this.troupe.spot(raid.fighters[0].hero.id);
     return {
       ...this.view.stats(),
       clockMs: raid.clockMs,
       outcome: raid.outcome,
-      firstHero: this.view.screenAt(x, 0.5, z),
+      firstHero: first && this.view.screenAt(first.x, 0.5, first.z),
     };
   }
 }
