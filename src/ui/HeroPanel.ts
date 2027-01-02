@@ -9,6 +9,8 @@ import { canPromote, type Hero, heroStats } from '../systems/hero';
 export type HeroCommand = 'move' | 'guard' | 'assist' | 'gather';
 
 export interface HeroPanelConfig {
+  /** What the hero is doing, in words for the player. */
+  describe: (hero: Hero) => string;
   onCommand: (cmd: HeroCommand) => void;
   onPromote: () => void;
   /** Asked for twice in a row: the hero shall leave for good. */
@@ -66,7 +68,10 @@ export class HeroPanel {
   private armed: HeroCommand | null = null;
   private hero: Hero | null = null;
 
-  constructor(scene: Phaser.Scene, cfg: HeroPanelConfig) {
+  constructor(
+    scene: Phaser.Scene,
+    private readonly cfg: HeroPanelConfig
+  ) {
     this.root = scene.add.container(0, 0).setVisible(false);
 
     const bg = scene.add.graphics();
@@ -220,7 +225,7 @@ export class HeroPanel {
       `HP ${Math.round(s.hp)}    ATK ${Math.round(s.attack)}    Crit ${Math.round(s.critPct)}%\n` +
         `Move ${s.moveSpeed.toFixed(2)}    Work ${s.workSpeed.toFixed(2)}    EXP ${Math.round(h.exp)}`
     );
-    this.taskText.setText(this.duty.noOrders ?? `Task: ${h.task.kind}`);
+    this.taskText.setText(this.duty.noOrders ?? this.cfg.describe(h));
     this.promoteChip.setEnabled(canPromote(h)).setSub(canPromote(h) ? 'ready' : `Lv ${h.level}`);
     this.refreshArmed();
     this.refreshSendAway();

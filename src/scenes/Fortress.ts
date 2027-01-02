@@ -24,6 +24,7 @@ import {
   commandGather,
   commandGuard,
   commandMove,
+  describeTask,
   type GatherNode,
   rehydratePath,
   tickWorld,
@@ -509,6 +510,7 @@ export class FortressScene extends BaseScene {
     this.uiLayer.add(this.buildPanel.root);
 
     this.heroPanel = new HeroPanel(this, {
+      describe: (hero) => describeTask(this.state, hero, this.raid.isFighting()),
       onCommand: () => {
         // Arming a command closes the build panel so the next tap aims it.
         if (this.buildPanel.isOpen()) this.toggleBuild();
