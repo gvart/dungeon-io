@@ -106,6 +106,12 @@ const STRONGHOLD_SIZE = 1.25;
 const WATER_DEPTH = 0.2;
 const MIN_WIDE = 6;
 const MAX_WIDE = 11;
+/** Room for the biggest wave there is: whoever is beyond it would fight unseen. */
+const MOST_RAIDERS = 128;
+const MOST_HEROES = 32;
+/** A volley sends three for each raider it hits. */
+const MOST_ARROWS = MOST_RAIDERS * 3;
+
 /** At most this share of the screen's height counts as covered, above and below. */
 const MOST_COVERED = 0.6;
 
@@ -470,10 +476,10 @@ export class MapView {
       new Crowd(this.scene, MODELS[model], room, [solid, outline], 1);
     const raiderLayers = [hiddenOutline, hidden('theirs'), pawn, pawnOutline];
     const raiders = (kind: RaiderKind) =>
-      new Crowd(this.scene, MODELS[kind], 64, raiderLayers, 5, true);
+      new Crowd(this.scene, MODELS[kind], MOST_RAIDERS, raiderLayers, 5, true);
     const heroLayers = [hiddenOutline, hidden('oursLight'), pawn, pawnOutline];
     const heroes = (kind: 'hero' | Work) =>
-      new Crowd(this.scene, MODELS[kind], 32, heroLayers, 5.5, true);
+      new Crowd(this.scene, MODELS[kind], MOST_HEROES, heroLayers, 5.5, true);
     this.crowds = {
       wall: fixed('wall'),
       gate: fixed('gate'),
@@ -482,7 +488,7 @@ export class MapView {
       stronghold: fixed('stronghold', 1),
       tree: fixed('tree', cells + this.border.length),
       rock: fixed('rock'),
-      arrow: new Crowd(this.scene, MODELS.arrow, 64, [solid, outline], 9),
+      arrow: new Crowd(this.scene, MODELS.arrow, MOST_ARROWS, [solid, outline], 9),
       // Each layer of the heroes comes right after the same one of the raiders.
       raider: raiders('raider'),
       runner: raiders('runner'),
@@ -491,9 +497,9 @@ export class MapView {
       woodcutter: heroes('woodcutter'),
       miner: heroes('miner'),
       builder: heroes('builder'),
-      alarm: new Crowd(this.scene, MODELS.alarm, 32, [solid, outline], 10),
+      alarm: new Crowd(this.scene, MODELS.alarm, MOST_HEROES, [solid, outline], 10),
       chosen: new Crowd(this.scene, MODELS.chosen, 4, [solid, outline], 1),
-      banner: new Crowd(this.scene, MODELS.banner, 32, [solid, outline], 1),
+      banner: new Crowd(this.scene, MODELS.banner, MOST_HEROES, [solid, outline], 1),
     };
     const steps = (name: Buildable): Crowd[] =>
       Array.from(
@@ -520,8 +526,11 @@ export class MapView {
     this.markNumbers = new InstancedBufferAttribute(new Float32Array(cells), 1);
     this.marks = this.createMarks(cells);
     this.scene.add(new Mesh(this.buildGround(), this.material({ side: DoubleSide })));
-    this.blots = this.createBlots(cells + this.border.length + 96);
-    this.barValues = new InstancedBufferAttribute(new Float32Array((cells + 96) * 4), 4);
+    this.blots = this.createBlots(cells + this.border.length + MOST_RAIDERS + MOST_HEROES);
+    this.barValues = new InstancedBufferAttribute(
+      new Float32Array((cells + MOST_RAIDERS + MOST_HEROES) * 4),
+      4
+    );
     this.bars = this.createBars();
     this.target.set(state.cols / 2, 0, state.rows / 2);
     this.syncStructures();
