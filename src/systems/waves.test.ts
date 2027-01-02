@@ -226,3 +226,54 @@ it('beats at least a wave more with a tower beside the guard', () => {
   };
   expect(beaten(true)).toBeGreaterThanOrEqual(beaten(false) + 1);
 }, 60_000);
+
+describe('walls two cells from the stronghold', () => {
+  /** Mean waves beaten with `count` walls on the raiders' side, mended in every break. */
+  const beaten = (count: number): number => {
+    const waves = SEEDS.map((seed) => {
+      const game = starterRun(seed);
+      const { run, state, terrain, heroes } = game;
+      const at = (cell: number) => ({
+        col: cell % state.cols,
+        row: Math.floor(cell / state.cols),
+      });
+      const apart = (a: number, b: number): number =>
+        Math.abs(at(a).col - at(b).col) + Math.abs(at(a).row - at(b).row);
+      const { distance, starts } = run.raid;
+      const hold = at(distance.indexOf(0));
+      const ring = distance
+        .map((_, cell) => cell)
+        .filter((cell) => {
+          const { col, row } = at(cell);
+          const out = Math.max(Math.abs(col - hold.col), Math.abs(row - hold.row));
+          return out === 2 && isWalkable(state, terrain, col, row);
+        });
+      // Where the raiders' way, which leads from cell to cell nearer, meets the ring.
+      let entry = starts[0];
+      while (!ring.includes(entry)) {
+        const here = entry;
+        entry = distance.findIndex((d, c) => d === distance[here] - 1 && apart(c, here) === 1);
+      }
+      const spots = ring.sort((a, b) => apart(a, entry) - apart(b, entry)).slice(0, count);
+      const mend = (): void => {
+        for (const cell of spots) {
+          if (heroes.some((h) => indexOf(state, h.col, h.row) === cell)) continue;
+          state.cells[cell] = { structureId: 'wall' };
+        }
+      };
+      while (!run.over) {
+        mend();
+        play(game, false, isBreak);
+        for (let wave = run.wave; !run.over && run.wave === wave; ) game.tick();
+      }
+      return run.beaten;
+    });
+    return waves.reduce((a, b) => a + b) / waves.length;
+  };
+
+  it('bring at least a wave more with five, and a closed ring is no loss', () => {
+    const without = beaten(0);
+    expect(beaten(5)).toBeGreaterThanOrEqual(without + 1);
+    expect(beaten(24)).toBeGreaterThanOrEqual(without);
+  }, 60_000);
+});

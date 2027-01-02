@@ -23,6 +23,8 @@
  *   to move walks there first, and waits there instead of at the stronghold.
  * - A guard whose post is beside a finished tower goes there and stays, and shoots
  *   the nearest raider in range.
+ * - Heroes strike over a finished wall or gate at a raider on its other side, and
+ *   go to such a place when there is no way to the raider.
  * - The player's fortress skills (`castSkill`) act between two ticks.
  */
 
@@ -31,7 +33,7 @@ import { FORTRESS_SKILLS, type FortressSkillDef } from '../data/fortressSkills';
 import { getStructure, STRONGHOLD_ID } from '../data/structures';
 import { damageStructure, type FortressState, getCell, inBounds, indexOf, isCleared } from './grid';
 import { grantExp, type Hero, heroStats, idleTask } from './hero';
-import { findPath, findPathAdjacent, isWalkable } from './pathfind';
+import { findPath, isWalkable } from './pathfind';
 import { mulberry32 } from './rng';
 import { rehydratePath, tickWorld } from './task';
 import { isClearable, terrainAt, type TerrainType } from './terrain';
@@ -100,6 +102,7 @@ export type RaidEvent =
   | { type: 'heroFell'; heroId: string }
   | { type: 'heroHealed'; heroId: string; amount: number }
   | { type: 'arrowShot'; heroId: string; raiderId: string }
+  | { type: 'struckOver'; heroId: string; raiderId: string }
   | { type: 'raiderHit'; raiderId: string; damage: number; crit: boolean }
   | { type: 'raiderFell'; raiderId: string }
   | { type: 'structureHit'; cell: number; damage: number }
@@ -116,9 +119,11 @@ const NEIGHBORS: ReadonlyArray<readonly [number, number]> = [
 function neighborCells(state: FortressState, cell: number): number[] {
   const col = cell % state.cols;
   const row = Math.floor(cell / state.cols);
-  return NEIGHBORS.filter(([dc, dr]) => inBounds(state, col + dc, row + dr)).map(([dc, dr]) =>
-    indexOf(state, col + dc, row + dr)
-  );
+  const cells: number[] = [];
+  for (const [dc, dr] of NEIGHBORS) {
+    if (inBounds(state, col + dc, row + dr)) cells.push(indexOf(state, col + dc, row + dr));
+  }
+  return cells;
 }
 
 /** Ground a raider can use, whatever structure stands on it. */
@@ -140,22 +145,20 @@ function strongholdCell(state: FortressState): number {
 }
 
 /**
- * Steps over open ground to the nearest cell of `from`, per cell; Infinity where
- * there is no way. Nobody walks through the cell `closed`.
+ * Steps to the nearest cell of `from`, per cell, over cells that are `open`;
+ * Infinity where there is no way.
  */
 function distancesFrom(
   state: FortressState,
-  terrain: readonly TerrainType[],
   from: readonly number[],
-  closed = -1
+  open: (cell: number) => boolean
 ): number[] {
   const distance = new Array<number>(state.cells.length).fill(Infinity);
   for (const cell of from) distance[cell] = 0;
   const queue = [...new Set(from)];
   for (let i = 0; i < queue.length; i++) {
     for (const next of neighborCells(state, queue[i])) {
-      if (next === closed || distance[next] !== Infinity) continue;
-      if (!isOpenGround(state, terrain, next)) continue;
+      if (distance[next] !== Infinity || !open(next)) continue;
       distance[next] = distance[queue[i]] + 1;
       queue.push(next);
     }
@@ -180,14 +183,16 @@ function startCells(
   if (cells.length === 0) return [];
   const entry = cells.reduce((far, c) => (distance[c] > distance[far] ? c : far));
   if (distance[entry] < RAID_RULES.minApproach) return [];
-  const fromEntry = distancesFrom(state, terrain, [entry]);
+  const fromEntry = distancesFrom(state, [entry], (c) => isOpenGround(state, terrain, c));
   return cells.sort((a, b) => fromEntry[a] - fromEntry[b] || a - b);
 }
 
 /** Whether there is a finished stronghold, and a way for raiders to get to it. */
 export function canStartRaid(state: FortressState, terrain: readonly TerrainType[]): boolean {
   const hold = strongholdCell(state);
-  return hold >= 0 && startCells(state, terrain, distancesFrom(state, terrain, [hold])).length > 0;
+  if (hold < 0) return false;
+  const distance = distancesFrom(state, [hold], (c) => isOpenGround(state, terrain, c));
+  return startCells(state, terrain, distance).length > 0;
 }
 
 /** Start a raid, or return null if {@link canStartRaid} is false. */
@@ -200,7 +205,7 @@ export function startRaid(
 ): RaidState | null {
   const hold = strongholdCell(state);
   if (hold < 0) return null;
-  const distance = distancesFrom(state, terrain, [hold]);
+  const distance = distancesFrom(state, [hold], (c) => isOpenGround(state, terrain, c));
   const starts = startCells(state, terrain, distance);
   if (starts.length === 0) return null;
 
@@ -296,6 +301,48 @@ function walk(
   return spare;
 }
 
+/**
+ * Whether a finished wall or gate stands between two cells exactly two apart,
+ * touching both, so that a hero on one strikes over it at a raider on the other.
+ */
+function canStrikeOver(
+  state: FortressState,
+  a: { col: number; row: number },
+  b: { col: number; row: number }
+): boolean {
+  if (Math.max(Math.abs(a.col - b.col), Math.abs(a.row - b.row)) !== 2) return false;
+  for (let row = Math.max(a.row, b.row) - 1; row <= Math.min(a.row, b.row) + 1; row++) {
+    for (let col = Math.max(a.col, b.col) - 1; col <= Math.min(a.col, b.col) + 1; col++) {
+      const cell = getCell(state, col, row);
+      if (cell && cell.build === undefined && getStructure(cell.structureId)?.strikeOver) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * The cell a hero reaches soonest from which to strike over a wall at a raider, or
+ * null. `steps` are the steps the hero needs to each cell.
+ */
+function strikeOverCell(
+  state: FortressState,
+  steps: readonly number[],
+  raider: Raider
+): number | null {
+  let best: number | null = null;
+  for (let row = raider.row - 2; row <= raider.row + 2; row++) {
+    for (let col = raider.col - 2; col <= raider.col + 2; col++) {
+      if (!inBounds(state, col, row)) continue;
+      const cell = indexOf(state, col, row);
+      if (steps[cell] >= (best === null ? Infinity : steps[best])) continue;
+      if (canStrikeOver(state, { col, row }, raider)) best = cell;
+    }
+  }
+  return best;
+}
+
 /** The next cell on a hero's way to a raider or back to the stronghold; null to stay put. */
 function nextCell(
   raid: RaidState,
@@ -317,14 +364,28 @@ function nextCell(
     );
   }
   candidates.sort((a, b) => cellsApart(a, hero) - cellsApart(b, hero));
+  const gathers = kind !== 'guard' && !placed && cellsApart(hero, hold) > RAID_RULES.gatherRange;
+  if (candidates.length === 0 && !gathers) return null;
+
+  // One search for the steps to every cell, as a search for each goal that turns
+  // out to be walled off is slow.
+  const steps = distancesFrom(state, [indexOf(state, hero.col, hero.row)], (cell) =>
+    isWalkable(state, terrain, cell % state.cols, Math.floor(cell / state.cols))
+  );
+  const toward = (cell: number): number | null => {
+    const [col, row] = [cell % state.cols, Math.floor(cell / state.cols)];
+    return findPath(state, terrain, hero.col, hero.row, col, row)?.[1] ?? null;
+  };
   for (const r of candidates) {
-    const path = findPath(state, terrain, hero.col, hero.row, r.col, r.row);
-    if (path && path.length > 1) return path[1];
+    const at = indexOf(state, r.col, r.row);
+    const goal = steps[at] < Infinity ? at : strikeOverCell(state, steps, r);
+    const next = goal === null ? null : toward(goal);
+    if (next !== null) return next;
   }
-  if (kind !== 'guard' && !placed && cellsApart(hero, hold) > RAID_RULES.gatherRange) {
-    return findPathAdjacent(state, terrain, hero.col, hero.row, hold.col, hold.row)?.[1] ?? null;
-  }
-  return null;
+  if (!gathers) return null;
+  const beside = neighborCells(state, indexOf(state, hold.col, hold.row));
+  const nearest = beside.reduce((best, cell) => (steps[cell] < steps[best] ? cell : best));
+  return steps[nearest] < Infinity ? toward(nearest) : null;
 }
 
 /**
@@ -389,14 +450,20 @@ function tickFighter(
   }
 
   if (hero.task.kind !== 'move') {
-    const foe = raid.raiders.find((r) => r.hp > 0 && isBeside(r, hero));
+    const range = postRange(state, hero);
+    const beside = raid.raiders.find((r) => r.hp > 0 && isBeside(r, hero));
+    // A guard at a tower shoots instead.
+    const across = (r: Raider) => r.hp > 0 && range === 0 && canStrikeOver(state, r, hero);
+    const foe = beside ?? raid.raiders.find(across);
     const midStep = !!hero.task.stepFrac;
     if (foe && !midStep) {
+      if (!beside && fighter.cooldownMs === 0) {
+        events.push({ type: 'struckOver', heroId: hero.id, raiderId: foe.id });
+      }
       strikeRaider(raid, fighter, foe, events);
       return;
     }
-    // Whoever stands beside a raider fights; the others look for one.
-    const range = postRange(state, hero);
+    // Whoever can strike a raider does; the others look for one.
     const away = hero.col !== hero.task.targetCol || hero.row !== hero.task.targetRow;
     if (range > 0 && !away) {
       const target = nearestInRange(raid, hero, range);
@@ -441,7 +508,7 @@ function hurtRaider(foe: Raider, damage: number, crit: boolean, events: RaidEven
   if (foe.hp <= 0) events.push({ type: 'raiderFell', raiderId: foe.id });
 }
 
-/** Steps from each cell to the nearest standing hero, around the stronghold. */
+/** Steps from each cell to the nearest standing hero, over open ground around the stronghold. */
 function distancesToHeroes(
   raid: RaidState,
   state: FortressState,
@@ -449,7 +516,8 @@ function distancesToHeroes(
 ): number[] {
   const standing = raid.fighters.filter((f) => f.hp > 0);
   const cells = standing.map(({ hero }) => indexOf(state, hero.col, hero.row));
-  return distancesFrom(state, terrain, cells, raid.distance.indexOf(0));
+  const hold = raid.distance.indexOf(0);
+  return distancesFrom(state, cells, (c) => c !== hold && isOpenGround(state, terrain, c));
 }
 
 function tickRaider(

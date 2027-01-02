@@ -44,6 +44,8 @@ export interface StructureDef {
   passable?: boolean;
   /** How far (cells) a hero on guard beside it shoots, once it is finished. */
   arrowRange?: number;
+  /** Whether heroes strike raiders across it, once it is finished (walls and gates). */
+  strikeOver?: boolean;
   /** Places for heroes it adds once finished (see `heroPlaces.ts`). */
   heroPlaces?: number;
   /** Fill color for the drawn fallback (HEX number). */
@@ -83,9 +85,10 @@ export const STRUCTURES: Record<string, StructureDef> = {
     cost: 10,
     requiredLevel: 1,
     hp: 60,
+    strikeOver: true,
     fillColor: 0x6b7280,
     texKey: 'struct-wall',
-    desc: 'Blocks enemy advance.',
+    desc: 'Blocks raiders. Heroes behind it strike over it.',
   },
   gate: {
     id: 'gate',
@@ -95,9 +98,10 @@ export const STRUCTURES: Record<string, StructureDef> = {
     requiredLevel: 1,
     hp: 80,
     passable: true,
+    strikeOver: true,
     fillColor: 0x8b5a2b,
     texKey: 'struct-gate',
-    desc: 'A defended passage in the wall.',
+    desc: 'Lets heroes through. They strike over it, too.',
   },
   tower: {
     id: 'tower',

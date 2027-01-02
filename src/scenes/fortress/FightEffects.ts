@@ -91,6 +91,22 @@ export class FightEffects {
     });
   }
 
+  /** A long thrust from a hero over a wall at a raider, and back. */
+  thrust(from: Point, to: Point): void {
+    const spear = this.drawing(from);
+    spear.lineStyle(7, HEX.bg, 1).lineBetween(-70, 0, 0, 0);
+    spear.lineStyle(4, HEX.gold, 1).lineBetween(-70, 0, 0, 0);
+    spear.setRotation(Math.atan2(to.y - from.y, to.x - from.x));
+    this.scene.tweens.add({
+      targets: spear,
+      x: to.x,
+      y: to.y,
+      duration: 110,
+      yoyo: true,
+      onComplete: () => spear.destroy(),
+    });
+  }
+
   /** A ring of fresh courage around each hero. */
   rally(heroes: readonly Point[]): void {
     for (const hero of heroes) {

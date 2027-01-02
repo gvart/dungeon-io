@@ -555,3 +555,88 @@ it('leaves the damage of a raid on the structure', () => {
   }
   expect(state.cells[wall]).toEqual({ structureId: 'wall', damage: 6 });
 });
+
+describe('striking over a wall', () => {
+  const AT = { col: HOLD.col - 1, row: HOLD.row };
+  /** A hero beside the stronghold, one raider, and structures around them. */
+  function wallField(raiderAt: { col: number; row: number }, walls: readonly object[] = []) {
+    const { state, terrain } = field();
+    for (const { col, row, ...cell } of walls as { col: number; row: number }[]) {
+      state.cells[indexOf(state, col, row)] = { structureId: 'wall', ...cell };
+    }
+    const own = hero('a', AT.col, AT.row);
+    const raid = startRaid(state, terrain, [own], 1, band(1))!;
+    const [raider] = raid.raiders;
+    Object.assign(raider, raiderAt, { hp: 1e6 });
+    return { state, terrain, own, raid, raider };
+  }
+  const struck = (events: RaidEvent[]) => events.filter((e) => e.type === 'struckOver').length;
+
+  it.each([
+    ['straight', { col: AT.col, row: AT.row - 2 }, { col: AT.col, row: AT.row - 1 }],
+    ['diagonal', { col: AT.col - 2, row: AT.row - 2 }, { col: AT.col - 1, row: AT.row - 1 }],
+    ['sideways', { col: AT.col - 1, row: AT.row - 2 }, { col: AT.col, row: AT.row - 1 }],
+  ])('hits a raider two cells away with the full attack: %s', (_, raiderAt, wall) => {
+    for (const structureId of ['wall', 'gate']) {
+      const { state, terrain, raid } = wallField(raiderAt, [{ ...wall, structureId }]);
+      raid.fighters[0].critPct = 0;
+      const events = tickRaid(raid, state, terrain, TICK);
+      expect(struck(events)).toBe(1);
+      const hit = events.find((e) => e.type === 'raiderHit');
+      expect(hit).toMatchObject({ damage: raid.fighters[0].attack });
+      expect(events.some((e) => e.type === 'heroHit')).toBe(false);
+    }
+  });
+
+  it('needs a finished wall between the two, and no more than two cells', () => {
+    const two = { col: AT.col, row: AT.row - 2 };
+    const wall = { col: AT.col, row: AT.row - 1 };
+    for (const [raiderAt, walls] of [
+      [two, []],
+      [two, [{ ...wall, build: 0.5 }]],
+      [two, [{ ...wall, structureId: 'keep' }]],
+      [two, [{ col: AT.col, row: AT.row + 1 }]],
+      [{ col: AT.col, row: AT.row - 3 }, [wall]],
+    ] as const) {
+      const { state, terrain, raid } = wallField(raiderAt, walls);
+      expect(struck(tickRaid(raid, state, terrain, TICK))).toBe(0);
+    }
+  });
+
+  it('hits a raider beside the hero first', () => {
+    const wall = { col: AT.col, row: AT.row - 1 };
+    const { state, terrain, raid, raider } = wallField({ col: AT.col, row: AT.row - 2 }, [wall]);
+    raid.raiders.push({ ...raider, id: 'near', col: AT.col - 1, row: AT.row });
+    const events = tickRaid(raid, state, terrain, TICK);
+    expect(struck(events)).toBe(0);
+    expect(events.find((e) => e.type === 'raiderHit')).toMatchObject({ raiderId: 'near' });
+  });
+
+  it('is left to the arrows by a guard at a tower', () => {
+    const wall = { col: AT.col, row: AT.row - 1 };
+    const tower = { col: AT.col, row: AT.row + 1, structureId: 'tower' };
+    const at = { col: AT.col, row: AT.row - 2 };
+    const { state, terrain, own, raid } = wallField(at, [wall, tower]);
+    commandGuard(state, terrain, own, AT.col, AT.row);
+    const events = tickRaid(raid, state, terrain, TICK);
+    expect(struck(events)).toBe(0);
+    expect(events.filter((e) => e.type === 'arrowShot')).toHaveLength(1);
+  });
+
+  it('brings heroes in a closed ring to the wall the raider is at, unhurt', () => {
+    const ring = [-2, -1, 0, 1, 2]
+      .flatMap((dr) => [-2, -1, 0, 1, 2].map((dc) => ({ dc, dr })))
+      .filter(({ dc, dr }) => Math.max(Math.abs(dc), Math.abs(dr)) === 2)
+      .map(({ dc, dr }) => ({ col: HOLD.col + dc, row: HOLD.row + dr }));
+    // The hero waits on one side of the stronghold, the raider comes to the other.
+    const { state, terrain, own, raid, raider } = wallField(
+      { col: HOLD.col + 3, row: HOLD.row },
+      ring
+    );
+    const events = run(raid, state, terrain, 5000);
+    expect(struck(events)).toBeGreaterThan(1);
+    expect(raid.fighters[0].hp).toBe(raid.fighters[0].maxHp);
+    expect(Math.abs(own.col - raider.col)).toBe(2);
+    expect(own.task.kind).toBe('idle');
+  });
+});
