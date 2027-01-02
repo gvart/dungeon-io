@@ -13,6 +13,9 @@
  * - Raiders take the shortest way to the stronghold as if there were no
  *   structures, and break whatever structure stands in that way. A hero beside
  *   them is hit first.
+ * - Whoever has reached the stronghold hunts from then on: on to the nearest hero
+ *   still standing, in the same manner but never through the stronghold. With no
+ *   hero in reach they go back and hold the stronghold.
  * - Heroes drop their work and gather at the stronghold. They go for the nearest
  *   raider who has come close to it or is breaking a structure. Guards only go
  *   for raiders near their post, until a raider is at the stronghold. A hero told
@@ -48,6 +51,8 @@ export interface Raider {
   cooldownMs: number;
   /** Whether a structure in the way is being broken. */
   breaking: boolean;
+  /** Whether the stronghold has been reached, and heroes are the target now. */
+  hunting: boolean;
 }
 
 /** What a raid tracks for a hero; position and orders stay on the hero itself. */
@@ -132,18 +137,23 @@ function strongholdCell(state: FortressState): number {
   return state.cells.findIndex((c) => c?.structureId === STRONGHOLD_ID && c.build === undefined);
 }
 
-/** Steps over open ground to `from`, per cell; Infinity where there is no way. */
+/**
+ * Steps over open ground to the nearest cell of `from`, per cell; Infinity where
+ * there is no way. Nobody walks through the cell `closed`.
+ */
 function distancesFrom(
   state: FortressState,
   terrain: readonly TerrainType[],
-  from: number
+  from: readonly number[],
+  closed = -1
 ): number[] {
   const distance = new Array<number>(state.cells.length).fill(Infinity);
-  distance[from] = 0;
-  const queue = [from];
+  for (const cell of from) distance[cell] = 0;
+  const queue = [...new Set(from)];
   for (let i = 0; i < queue.length; i++) {
     for (const next of neighborCells(state, queue[i])) {
-      if (distance[next] !== Infinity || !isOpenGround(state, terrain, next)) continue;
+      if (next === closed || distance[next] !== Infinity) continue;
+      if (!isOpenGround(state, terrain, next)) continue;
       distance[next] = distance[queue[i]] + 1;
       queue.push(next);
     }
@@ -168,14 +178,14 @@ function startCells(
   if (cells.length === 0) return [];
   const entry = cells.reduce((far, c) => (distance[c] > distance[far] ? c : far));
   if (distance[entry] < RAID_RULES.minApproach) return [];
-  const fromEntry = distancesFrom(state, terrain, entry);
+  const fromEntry = distancesFrom(state, terrain, [entry]);
   return cells.sort((a, b) => fromEntry[a] - fromEntry[b] || a - b);
 }
 
 /** Whether there is a finished stronghold, and a way for raiders to get to it. */
 export function canStartRaid(state: FortressState, terrain: readonly TerrainType[]): boolean {
   const hold = strongholdCell(state);
-  return hold >= 0 && startCells(state, terrain, distancesFrom(state, terrain, hold)).length > 0;
+  return hold >= 0 && startCells(state, terrain, distancesFrom(state, terrain, [hold])).length > 0;
 }
 
 /** Start a raid, or return null if {@link canStartRaid} is false. */
@@ -188,7 +198,7 @@ export function startRaid(
 ): RaidState | null {
   const hold = strongholdCell(state);
   if (hold < 0) return null;
-  const distance = distancesFrom(state, terrain, hold);
+  const distance = distancesFrom(state, terrain, [hold]);
   const starts = startCells(state, terrain, distance);
   if (starts.length === 0) return null;
 
@@ -239,6 +249,7 @@ function enterGroups(raid: RaidState, state: FortressState): void {
         step: null,
         cooldownMs: 0,
         breaking: false,
+        hunting: false,
       });
     }
   }
@@ -386,10 +397,22 @@ function hurtRaider(foe: Raider, damage: number, crit: boolean, events: RaidEven
   if (foe.hp <= 0) events.push({ type: 'raiderFell', raiderId: foe.id });
 }
 
+/** Steps from each cell to the nearest standing hero, around the stronghold. */
+function distancesToHeroes(
+  raid: RaidState,
+  state: FortressState,
+  terrain: readonly TerrainType[]
+): number[] {
+  const standing = raid.fighters.filter((f) => f.hp > 0);
+  const cells = standing.map(({ hero }) => indexOf(state, hero.col, hero.row));
+  return distancesFrom(state, terrain, cells, raid.distance.indexOf(0));
+}
+
 function tickRaider(
   raid: RaidState,
   state: FortressState,
   raider: Raider,
+  toHeroes: () => readonly number[],
   dtMs: number,
   events: RaidEvent[]
 ): void {
@@ -413,8 +436,14 @@ function tickRaider(
   }
 
   const at = indexOf(state, raider.col, raider.row);
-  if (raid.distance[at] <= 1) return; // at the stronghold: hold it
-  const next = neighborCells(state, at).find((c) => raid.distance[c] === raid.distance[at] - 1);
+  if (raid.distance[at] <= 1) raider.hunting = true;
+  const hunt = raider.hunting && toHeroes()[at] < Infinity;
+  if (!hunt && raid.distance[at] <= 1) {
+    raider.breaking = false;
+    return; // at the stronghold, and no hero in reach: hold it
+  }
+  const distance = hunt ? toHeroes() : raid.distance;
+  const next = neighborCells(state, at).find((c) => distance[c] === distance[at] - 1);
   if (next === undefined) return;
   if (state.cells[next]) {
     if (raider.cooldownMs > 0) return;
@@ -528,8 +557,11 @@ export function tickRaid(
   for (const fighter of raid.fighters) {
     if (fighter.hp > 0) tickFighter(raid, state, terrain, fighter, dtMs, events);
   }
+  // Worked out at most once a tick, and only when somebody hunts.
+  let heroField: number[] | undefined;
+  const toHeroes = () => (heroField ??= distancesToHeroes(raid, state, terrain));
   for (const raider of raid.raiders) {
-    if (raider.hp > 0) tickRaider(raid, state, raider, dtMs, events);
+    if (raider.hp > 0) tickRaider(raid, state, raider, toHeroes, dtMs, events);
   }
 
   if (raidersLeft(raid) === 0) {

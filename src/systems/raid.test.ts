@@ -198,6 +198,61 @@ describe('raiders', () => {
   });
 });
 
+describe('raiders who have reached the stronghold', () => {
+  /** A hero in a far corner who never comes back by himself, and one raider at the stronghold. */
+  function cornered() {
+    const { state, terrain } = field();
+    const target = hero('a', 15, 23);
+    const raid = startRaid(state, terrain, [target], 1, band(1))!;
+    raid.fighters[0].attack = 0;
+    raid.fighters[0].moveSpeed = 0;
+    const raider = Object.assign(raid.raiders[0], { col: HOLD.col, row: HOLD.row - 1 });
+    return { state, terrain, raid, raider, target };
+  }
+
+  it('go after a hero who stands far away, around the stronghold', () => {
+    const { state, terrain, raid, raider } = cornered();
+    const hold = indexOf(state, HOLD.col, HOLD.row);
+    let met = false;
+    for (let t = 0; t < 40_000 && !met; t += TICK) {
+      met = tickRaid(raid, state, terrain, TICK).some((e) => e.type === 'heroHit');
+      expect(indexOf(state, raider.col, raider.row)).not.toBe(hold);
+    }
+    expect(met).toBe(true);
+    expect(state.cells[hold]).toEqual({ structureId: 'stronghold' });
+  });
+
+  it('come back and hold the stronghold once every hero is down', () => {
+    const { state, terrain, raid, raider } = cornered();
+    raid.fighters[0].hp = 1;
+    run(raid, state, terrain, RAID_RULES.withdrawMs);
+    expect(raid.fighters[0].hp).toBe(0);
+    expect(raid.distance[indexOf(state, raider.col, raider.row)]).toBe(1);
+    expect(raid.outcome).toBe('lost');
+  });
+
+  it('break a wall between them and the hero', () => {
+    const { state, terrain, raid } = cornered();
+    // Closes the corner off: every way to (15, 23) leads over one of these.
+    const ring = [...state.cells.keys()].filter(
+      (c) => 15 - (c % state.cols) + (23 - Math.floor(c / state.cols)) === 4
+    );
+    for (const c of ring) state.cells[c] = { structureId: 'wall' };
+    const events = run(raid, state, terrain, 60_000);
+    expect(events.filter((e) => e.type === 'structureBroken')).toHaveLength(1);
+    expect(events.some((e) => e.type === 'heroHit')).toBe(true);
+  });
+
+  it('stay there when no hero can be reached, and withdraw in the end', () => {
+    const { state, terrain, raid, raider } = cornered();
+    terrain[indexOf(state, 14, 23)] = 'water';
+    terrain[indexOf(state, 15, 22)] = 'water';
+    run(raid, state, terrain, RAID_RULES.withdrawMs);
+    expect([raider.col, raider.row]).toEqual([HOLD.col, HOLD.row - 1]);
+    expect(raid.outcome).toBe('withdrawn');
+  });
+});
+
 describe('heroes', () => {
   it('drop their work and gather at the stronghold', () => {
     const { state, terrain } = field();
