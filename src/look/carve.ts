@@ -134,6 +134,10 @@ const HOLES: Record<Buildable | 'stronghold', readonly [Block[], Block[]]> = {
   ],
 };
 
+/** Step of damage to show for the share of health left; 0 is unhurt. */
+export const damageStep = (health: number): 0 | 1 | 2 =>
+  health > 2 / 3 ? 0 : health > 1 / 3 ? 1 : 2;
+
 /** A structure after `hurt` of 2 steps of damage, with rubble at its foot after the second. */
 export function damaged(name: Buildable | 'stronghold', hurt: 1 | 2): Box[] {
   const left = HOLES[name][hurt - 1].reduce<readonly Box[]>(

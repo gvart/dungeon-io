@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { below, type Buildable, carve, damaged, site, SITE_STEPS } from './carve';
+import { below, type Buildable, carve, damaged, damageStep, site, SITE_STEPS } from './carve';
 import { type Box, buildModel, MODELS } from './models';
 
 const BUILDABLE: readonly Buildable[] = ['wall', 'gate', 'tower', 'keep'];
@@ -52,6 +52,10 @@ describe('sites and damage', () => {
     // It still has to block the way, and to look like it does.
     expect(second).toBeGreaterThan(whole * 0.5);
     expect(top(damaged(name, 2))).toBeGreaterThan(top(MODELS[name]) * 0.6);
+  });
+
+  it('shows damage from a third of the health lost', () => {
+    expect([1, 0.7, 0.6, 0.4, 0.3, 0].map(damageStep)).toEqual([0, 0, 1, 1, 2, 2]);
   });
 
   it('stays light enough for a phone', () => {

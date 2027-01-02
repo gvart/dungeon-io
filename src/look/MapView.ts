@@ -27,7 +27,7 @@ import {
 import { type FortressState, getCell, isCleared } from '../systems/grid';
 import { terrainAt, type TerrainType } from '../systems/terrain';
 import { type BorderCell, borderCells } from './border';
-import { type Buildable, site, SITE_STEPS } from './carve';
+import { type Buildable, damaged, damageStep, site, SITE_STEPS } from './carve';
 import { MARK_NAMES, type MarkName, paintMark } from './marks';
 import { type Box, buildModel, type ModelArrays, MODELS, type Skin } from './models';
 import { type Colour, PALETTE } from './palette';
@@ -369,6 +369,8 @@ export class MapView {
   private readonly crowds: Crowds;
   /** For each structure one crowd per step of its building site. */
   private readonly sites: Record<Buildable, Crowd[]>;
+  /** For each structure one crowd per step of damage. */
+  private readonly hurt: Record<StructureModel, Crowd[]>;
   private readonly marks: InstancedMesh;
   private readonly markNumbers: InstancedBufferAttribute;
   private readonly blots: InstancedMesh;
@@ -453,6 +455,17 @@ export class MapView {
       gate: steps('gate'),
       tower: steps('tower'),
       keep: steps('keep'),
+    };
+    const wounds = (name: StructureModel, room = cells): Crowd[] =>
+      ([1, 2] as const).map(
+        (step) => new Crowd(this.scene, damaged(name, step), room, [solid, outline], 1)
+      );
+    this.hurt = {
+      wall: wounds('wall'),
+      gate: wounds('gate'),
+      tower: wounds('tower'),
+      keep: wounds('keep'),
+      stronghold: wounds('stronghold', 1),
     };
     this.markNumbers = new InstancedBufferAttribute(new Float32Array(cells), 1);
     this.marks = this.createMarks(cells);
@@ -685,8 +698,11 @@ export class MapView {
     return mesh;
   }
 
-  /** Put up what stands on the map now; call it when a building or obstacle changes. */
-  syncStructures(): void {
+  /**
+   * Put up what stands on the map now; call it when a building or obstacle changes.
+   * `healthAt` gives the share of health left in a cell; without it all is unhurt.
+   */
+  syncStructures(healthAt: (col: number, row: number) => number = () => 1): void {
     const { cols, rows } = this.state;
     const standing: Record<StructureModel, Placed[]> = {
       wall: [],
@@ -694,6 +710,13 @@ export class MapView {
       tower: [],
       keep: [],
       stronghold: [],
+    };
+    const broken: Record<StructureModel, [Placed[], Placed[]]> = {
+      wall: [[], []],
+      gate: [[], []],
+      tower: [[], []],
+      keep: [[], []],
+      stronghold: [[], []],
     };
     const perStep = (): Placed[][] => Array.from({ length: SITE_STEPS }, () => []);
     const rising: Record<Buildable, Placed[][]> = {
@@ -715,9 +738,12 @@ export class MapView {
         const id = getCell(this.state, col, row)?.structureId as StructureModel | undefined;
         if (id && STRUCTURE_MODELS.includes(id)) {
           const build = getCell(this.state, col, row)?.build;
-          if (build === undefined || id === 'stronghold') standing[id].push({ col, row });
-          else
-            rising[id][Math.min(SITE_STEPS - 1, Math.floor(build * SITE_STEPS))].push({ col, row });
+          const hurt = damageStep(healthAt(col, row));
+          if (build !== undefined && id !== 'stronghold') {
+            const step = Math.min(SITE_STEPS - 1, Math.floor(build * SITE_STEPS));
+            rising[id][step].push({ col, row });
+          } else if (hurt > 0) broken[id][hurt - 1].push({ col, row });
+          else standing[id].push({ col, row });
           // The sun stands on the left, so the blot sticks out on the right.
           blot(col + 0.16, row + 0.06, id === 'stronghold' ? 1.8 : 1.16);
           continue;
@@ -744,7 +770,10 @@ export class MapView {
         const across = getCell(this.state, col, row - 1) && getCell(this.state, col, row + 1);
         if (id === 'gate' && across) at.rotation.y = Math.PI / 2;
       };
-    for (const id of STRUCTURE_MODELS) this.crowds[id].set(standing[id], put(id));
+    for (const id of STRUCTURE_MODELS) {
+      this.crowds[id].set(standing[id], put(id));
+      this.hurt[id].forEach((crowd, i) => crowd.set(broken[id][i], put(id)));
+    }
     for (const id of BUILDABLE) {
       this.sites[id].forEach((crowd, step) => crowd.set(rising[id][step], put(id)));
     }
