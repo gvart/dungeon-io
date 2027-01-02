@@ -192,6 +192,22 @@ describe('a run taken up again after a reload', () => {
     }
   });
 
+  it('brings a large wave back just as tough', () => {
+    const game = newGame(1);
+    playTo(game, isBreak);
+    game.run.wave = 14;
+    saveRun(game.run);
+    const again = reload(game);
+    for (const g of [game, again]) expect(callNextWave(g.run, g.state, g.terrain)).toBe(true);
+    const wave = ({ run: { raid } }: Game) => ({
+      groups: raid.groups,
+      raiders: raid.raiders.map(({ id, def, hp, maxHp }) => ({ id, kind: def.id, hp, maxHp })),
+    });
+    expect(again.run.wave).toBe(15);
+    expect(wave(again)).toEqual(wave(game));
+    expect(again.run.raid.raiders[0].maxHp).toBeGreaterThan(again.run.raid.raiders[0].def.hp);
+  });
+
   it('pays no early bonus in the break that came back, but in the next one again', () => {
     const game = newGame(1);
     playTo(game, isBreak);

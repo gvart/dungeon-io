@@ -47,7 +47,7 @@ export function waveStrength(wave: number): number {
   return WAVES.baseStrength * WAVES.growth ** (wave - 1);
 }
 
-/** How many of each kind come in a wave. */
+/** How many of each kind the strength of a wave buys, before the limit on a crowd. */
 export function waveCounts(seed: number, wave: number): Record<string, number> {
   const rnd = mulberry32(waveSeed(seed, wave));
   let left = waveStrength(wave);
@@ -64,18 +64,33 @@ export function waveCounts(seed: number, wave: number): Record<string, number> {
   return { raider: Math.max(1, Math.round(left / WAVES.cost.raider)), runner, brute };
 }
 
+/** What a wave has beyond the largest crowd, as a factor; 1 if it stays within it. */
+function crowding(counts: Record<string, number>): number {
+  const total = Object.values(counts).reduce((sum, n) => sum + n, 0);
+  return Math.max(1, total / WAVES.crowd.max);
+}
+
+/** How many times their usual health the raiders of a wave have. */
+export function waveToughness(seed: number, wave: number): number {
+  return crowding(waveCounts(seed, wave)) ** WAVES.crowd.exponent;
+}
+
 /** The groups a wave enters in, soonest first. Same seed, same wave. */
 export function waveGroups(seed: number, wave: number): RaidGroup[] {
   const groups: RaidGroup[] = [];
+  const counts = waveCounts(seed, wave);
+  const excess = crowding(counts);
+  const tough = excess > 1 ? { toughness: waveToughness(seed, wave) } : {};
   const ninths = WAVES.groupNinths;
-  for (const [enemyId, count] of Object.entries(waveCounts(seed, wave))) {
+  for (const [enemyId, wanted] of Object.entries(counts)) {
+    const count = wanted && Math.max(1, Math.round(wanted / excess));
     let sum = 0;
     let entered = 0;
     ninths.forEach((n, i) => {
       sum += n;
       const until = Math.round((count * sum) / 9);
       if (until > entered) {
-        groups.push({ atMs: i * WAVES.groupGapMs, enemyId, count: until - entered });
+        groups.push({ atMs: i * WAVES.groupGapMs, enemyId, count: until - entered, ...tough });
       }
       entered = until;
     });

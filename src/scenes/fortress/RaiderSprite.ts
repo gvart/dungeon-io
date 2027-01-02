@@ -58,7 +58,7 @@ export class RaiderSprite extends Phaser.GameObjects.Container {
   sync(x: number, y: number, raider: Raider): void {
     this.setPosition(x, y);
     // Only the hurt show a bar, so that a crowd does not hide the heroes' bars.
-    this.health.setVisible(raider.hp < raider.def.hp);
-    this.health.setShare(raider.hp / raider.def.hp);
+    this.health.setVisible(raider.hp < raider.maxHp);
+    this.health.setShare(raider.hp / raider.maxHp);
   }
 }

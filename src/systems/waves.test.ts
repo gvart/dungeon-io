@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ENEMIES } from '../data/enemies';
 import { WAVES } from '../data/waves';
 import { createInitialFortress, type FortressState, indexOf } from './grid';
 import { createStarterRoster, type Hero } from './hero';
@@ -16,6 +17,7 @@ import {
   waveCounts,
   waveGroups,
   waveStrength,
+  waveToughness,
 } from './waves';
 
 const TICK = 100;
@@ -95,9 +97,32 @@ describe('what comes in a wave', () => {
     }
   });
 
+  it('never brings more than about 30, and makes up for it with their health', () => {
+    for (const seed of SEEDS) {
+      for (let w = 1; w <= 25; w++) {
+        const counts = waveCounts(seed, w);
+        const wanted = Object.values(counts).reduce((sum, n) => sum + n, 0);
+        const groups = waveGroups(seed, w);
+        const coming = groups.reduce((sum, g) => sum + g.count, 0);
+        if (wanted <= 30) {
+          expect(coming).toBe(wanted);
+          expect(waveToughness(seed, w)).toBe(1);
+          expect(groups.every((g) => !('toughness' in g))).toBe(true);
+          continue;
+        }
+        expect(Math.abs(coming - 30)).toBeLessThanOrEqual(1);
+        expect(new Set(groups.map((g) => g.enemyId)).size).toBe(
+          Object.values(counts).filter((n) => n > 0).length
+        );
+        expect(waveToughness(seed, w)).toBeCloseTo((wanted / 30) ** 1.25, 10);
+        expect(groups.every((g) => g.toughness === waveToughness(seed, w))).toBe(true);
+      }
+    }
+  });
+
   it('enters in three parts, ten seconds apart', () => {
-    const groups = waveGroups(3, 12);
-    const total = waveCounts(3, 12);
+    const groups = waveGroups(3, 9);
+    const total = waveCounts(3, 9);
     for (const [enemyId, count] of Object.entries(total)) {
       const own = groups.filter((g) => g.enemyId === enemyId);
       expect(own.map((g) => g.atMs)).toEqual([0, 10_000, 20_000]);
@@ -107,6 +132,24 @@ describe('what comes in a wave', () => {
 });
 
 describe('a run', () => {
+  it('gives the raiders of a large wave more health, and leaves the catalog alone', () => {
+    const { run, state, terrain } = starterRun(1);
+    const usual = structuredClone(ENEMIES);
+    run.wave = 14;
+    run.raid.outcome = 'won';
+    run.breakLeftMs = TICK;
+    tickRun(run, state, terrain, TICK);
+    expect(run.wave).toBe(15);
+    const factor = waveToughness(1, 15);
+    expect(factor).toBeGreaterThan(1.5);
+    expect(run.raid.raiders.length).toBeGreaterThan(0);
+    for (const r of run.raid.raiders) {
+      expect(r.maxHp).toBe(Math.round(r.def.hp * factor));
+      expect(r.hp).toBe(r.maxHp);
+    }
+    expect(ENEMIES).toEqual(usual);
+  });
+
   const toBreak = (seed = 1) => {
     const game = starterRun(seed);
     play(game, true, isBreak);

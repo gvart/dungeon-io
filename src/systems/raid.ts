@@ -56,6 +56,8 @@ export interface Raider {
   id: string;
   def: EnemyDef;
   hp: number;
+  /** Full health, which in a tough wave is more than that of the def. */
+  maxHp: number;
   col: number;
   row: number;
   step: Step | null;
@@ -275,14 +277,16 @@ export function startRaid(
 /** Bring every group that is due onto the map, each raider on a cell of its own. */
 function enterGroups(raid: RaidState, state: FortressState): void {
   while (raid.groups.length > 0 && raid.groups[0].atMs <= raid.clockMs) {
-    const { enemyId, count } = raid.groups.shift()!;
+    const { enemyId, count, toughness = 1 } = raid.groups.shift()!;
     const def = ENEMIES[enemyId];
+    const maxHp = Math.round(def.hp * toughness);
     for (let i = 0; i < count; i++) {
       const cell = raid.starts[i % raid.starts.length];
       raid.raiders.push({
         id: `raider-${raid.raiders.length}`,
         def,
-        hp: def.hp,
+        hp: maxHp,
+        maxHp,
         col: cell % state.cols,
         row: Math.floor(cell / state.cols),
         step: null,

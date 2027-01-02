@@ -19,6 +19,11 @@ export const WAVES = {
   brutes: { from: 5, share: { min: 0.2, max: 0.4 } as Share, least: 1 },
   /** Runners get this share of what the brutes leave; raiders get the rest. */
   runners: { from: 3, share: { min: 0.2, max: 0.5 } as Share, least: 2 },
+  /**
+   * No more than `max` enemies come in a wave, rounding aside. What a larger wave
+   * would have had beyond that goes into their health: (total / max) ^ `exponent`.
+   */
+  crowd: { max: 30, exponent: 1.25 },
   /** Each kind enters in groups of these sizes (ninths), this long after one another. */
   groupNinths: [2, 3, 4],
   groupGapMs: 10_000,

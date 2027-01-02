@@ -60,6 +60,8 @@ export interface RaidGroup {
   atMs: number;
   enemyId: string;
   count: number;
+  /** How many times their usual health they have; 1 if not given. */
+  toughness?: number;
 }
 
 export const FIRST_RAID: readonly RaidGroup[] = [

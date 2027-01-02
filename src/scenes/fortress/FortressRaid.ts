@@ -29,6 +29,7 @@ import {
   type RunState,
   startRun,
   tickRun,
+  waveToughness,
 } from '../../systems/waves';
 import { clearRun, loadRun, saveRun } from '../../systems/runSave';
 import { heroPlaces } from '../../systems/housing';
@@ -604,7 +605,8 @@ export class FortressRaid {
         : won
           ? `Wave ${run.wave} beaten: +${RAID_RULES.rewardResources} resources`
           : `Wave ${run.wave} withdrew: no reward`;
-      const next = `Wave ${run.wave + 1} in ${Math.ceil(run.breakLeftMs / 1000)}`;
+      const wave = `${waveToughness(run.seed, run.wave + 1) > 1 ? 'Tougher wave' : 'Wave'} ${run.wave + 1}`;
+      const next = `${wave} in ${Math.ceil(run.breakLeftMs / 1000)}`;
       this.alert.setColor(COLORS.gold).setText(`${last}\n${next}`);
       return;
     }

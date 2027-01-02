@@ -389,7 +389,7 @@ class StyleTest implements HudPort {
     };
     this.view.render(
       raid.fighters.flatMap((f) => pawn(f.hero.id, f.hp, f.maxHp, theirs)),
-      raid.raiders.flatMap((r) => pawn(r.id, r.hp, r.def.hp, ours)),
+      raid.raiders.flatMap((r) => pawn(r.id, r.hp, r.maxHp, ours)),
       this.arrows
     );
   }
