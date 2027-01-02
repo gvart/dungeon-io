@@ -179,7 +179,8 @@ void main() {
             (vSkin - ${TEXTURE_NAMES.length}) / ${TEXELS});
   vec3 c = texelFetch(skins, dot_, 0).rgb * vLight * dusk;
   c = mix(c, vec3(1.0, 0.96, 0.86), vFlash);
-  c = mix(c, flat_.rgb, flat_.a);
+  // A hidden shape keeps its light and dark sides, so that two behind one wall stay two.
+  c = mix(c, flat_.rgb * (seeThrough ? vLight : 1.0), flat_.a);
   float edge = max(smoothstep(-0.3, -2.4, vWorld.y), 0.45 * smoothstep(far, far - 7.0, vWorld.z));
   vec2 past = max(-vWorld.xz, vWorld.xz - land);
   edge = max(edge, 0.3 + 0.16 * max(past.x, past.y) - step(max(past.x, past.y), 0.0));
