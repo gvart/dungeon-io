@@ -4,6 +4,8 @@ import { COLORS, FONT, FONT_FAMILY, HEX } from '../ui/theme';
 import { makeButton } from '../ui/Button';
 import { BuildPanel, type BuildSelection, PANEL_TOP } from '../ui/BuildPanel';
 import { HeroPanel, HERO_PANEL_TOP, type HeroCommand } from '../ui/HeroPanel';
+import { makeMuteButton } from '../ui/muteButton';
+import { playSound } from '../ui/sounds';
 import { ArrivalPrompt, ARRIVAL_TOP, ARRIVAL_BOTTOM } from '../ui/ArrivalPrompt';
 import { getStructure } from '../data/structures';
 import {
@@ -503,7 +505,8 @@ export class FortressScene extends BaseScene {
     const backing = this.add.graphics();
     backing.fillStyle(HEX.bg, 0.65);
     backing.fillRect(0, 0, GAME_WIDTH, HEADER_BOTTOM);
-    this.uiLayer.add([backing, this.heading('Fortress', 60)]);
+    const mute = makeMuteButton(this, GAME_WIDTH - 62, 52);
+    this.uiLayer.add([backing, this.heading('Fortress', 60), mute]);
     this.hudText = this.add
       .text(this.cx, 116, '', { fontFamily: FONT_FAMILY, fontSize: FONT.body, color: COLORS.text })
       .setOrigin(0.5);
@@ -702,6 +705,7 @@ export class FortressScene extends BaseScene {
       let changed = false;
       if (this.selection.mode === 'build') {
         changed = placeStructure(this.state, this.terrain, col, row, this.selection.defId);
+        if (changed) playSound(this, 'build');
       } else if (this.selection.mode === 'clear') {
         changed = clearObstacle(this.state, this.terrain, col, row);
         if (changed) this.terrainView.eraseCell(col, row);

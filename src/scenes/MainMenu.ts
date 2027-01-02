@@ -1,6 +1,7 @@
-import { GAME_HEIGHT } from '../dimensions';
+import { GAME_HEIGHT, GAME_WIDTH } from '../dimensions';
 import { COLORS, FONT, FONT_FAMILY } from '../ui/theme';
 import { makeButton } from '../ui/Button';
+import { makeMuteButton } from '../ui/muteButton';
 import { BaseScene } from './BaseScene';
 
 /** Title screen. Entry point of the gameplay loop. */
@@ -24,6 +25,8 @@ export class MainMenuScene extends BaseScene {
       height: 96,
       onClick: () => this.goTo('Fortress'),
     });
+
+    makeMuteButton(this, GAME_WIDTH - 62, 60);
 
     this.add
       .text(this.cx, GAME_HEIGHT - 60, 'Build. Defend. Hold out.', {

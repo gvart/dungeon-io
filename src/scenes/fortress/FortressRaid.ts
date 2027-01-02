@@ -33,6 +33,7 @@ import { randomSeed } from '../../systems/rng';
 import type { TerrainType } from '../../systems/terrain';
 import { type Button, makeButton } from '../../ui/Button';
 import { SkillBar } from '../../ui/SkillBar';
+import { playFight, playSound } from '../../ui/sounds';
 import { COLORS, FONT, FONT_FAMILY } from '../../ui/theme';
 import { CELL, cellCenter, PAWN_RADIUS, type Point, stepPos } from './cells';
 import { FightEffects } from './FightEffects';
@@ -282,6 +283,7 @@ export class FortressRaid {
 
   /** A new wave enters: look at it, whatever the player was doing. */
   private showWave(run: RunState): void {
+    playSound(this.stage.scene, 'horn');
     this.following = true;
     this.refusal = { text: '', untilMs: 0 };
     this.clearRaiders();
@@ -302,7 +304,9 @@ export class FortressRaid {
     while (this.acc >= STEP_MS) {
       this.acc -= STEP_MS;
       const inBreak = isBreak(run);
-      this.showRaidEvents(run.raid, tickRun(run, this.stage.state, this.stage.terrain, STEP_MS));
+      const events = tickRun(run, this.stage.state, this.stage.terrain, STEP_MS);
+      playFight(this.stage.scene, events);
+      this.showRaidEvents(run.raid, events);
       if (inBreak !== isBreak(run) || run.over) {
         this.acc = 0;
         break;
@@ -325,6 +329,7 @@ export class FortressRaid {
   private beginBreak(run: RunState): void {
     this.clearRaiders();
     this.syncRaid(run.raid);
+    if (run.raid.outcome === 'won') playSound(this.stage.scene, 'waveWon');
     if (run.beaten > 0) recordRun(this.score(run));
     this.host.onBreak();
   }
@@ -335,7 +340,10 @@ export class FortressRaid {
     if (isBest) recordRun(score);
     this.syncRaid(run.raid);
     // After giving up, the screen stays as it is while it fades out.
-    if (!gaveUp) this.host.updateHud();
+    if (!gaveUp) {
+      playSound(this.stage.scene, 'lost');
+      this.host.updateHud();
+    }
     const best = isBest ? score : (this.bestBefore ?? score);
     this.host.onRunOver({ run: score, best, isBest, gaveUp });
   }
@@ -417,6 +425,8 @@ export class FortressRaid {
         )
       );
     }
+    playSound(this.stage.scene, effect.kind === 'strike' ? 'volley' : 'rally');
+    playFight(this.stage.scene, events);
     this.showRaidEvents(raid, events, true);
     this.syncRaid(raid);
     this.host.updateHud();

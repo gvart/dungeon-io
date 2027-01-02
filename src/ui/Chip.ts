@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { playSound } from './sounds';
 import { COLORS, FONT, FONT_FAMILY, HEX, TOUCH_MIN } from './theme';
 
 export interface ChipConfig {
@@ -85,8 +86,10 @@ export class Chip extends Phaser.GameObjects.Container {
     const hw = (this.chipW / 2) * Math.abs(m.scaleX);
     const hh = (this.chipH / 2) * Math.abs(m.scaleY);
     if (Math.abs(p.x - m.tx) > hw || Math.abs(p.y - m.ty) > hh) return;
+    const { scene } = this; // the chip may be gone after its tap
     if (this.enabled) this.onTap();
     else this.onRefused?.();
+    playSound(scene, 'tap');
   }
 
   setSelected(active: boolean): this {

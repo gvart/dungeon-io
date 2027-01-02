@@ -1,9 +1,10 @@
 import Phaser from 'phaser';
+import { playSound } from './sounds';
 import { COLORS, FONT, FONT_FAMILY, HEX, TEX, TOUCH_MIN } from './theme';
 
 export type ButtonVariant = 'primary' | 'secondary';
 /** Drawn glyph rendered instead of a text label (no asset needed). */
-export type ButtonIcon = 'back' | 'build' | 'raid';
+export type ButtonIcon = 'back' | 'build' | 'raid' | 'sound' | 'muted';
 
 export interface ButtonConfig {
   x: number;
@@ -141,6 +142,13 @@ export class Button extends Phaser.GameObjects.Container {
     return this;
   }
 
+  /** Change the glyph of a button that has one. */
+  setIcon(icon: ButtonIcon): this {
+    this.iconKind = icon;
+    this.paintFace();
+    return this;
+  }
+
   /** A disabled button goes dark but stays readable, and ignores taps. */
   setEnabled(enabled: boolean): this {
     if (this.enabled === enabled) return this;
@@ -177,7 +185,10 @@ export class Button extends Phaser.GameObjects.Container {
     const m = this.getWorldTransformMatrix();
     const hw = (this.btnW / 2) * Math.abs(m.scaleX);
     const hh = (this.btnH / 2) * Math.abs(m.scaleY);
-    if (Math.abs(p.x - m.tx) <= hw && Math.abs(p.y - m.ty) <= hh) this.onClick();
+    if (Math.abs(p.x - m.tx) > hw || Math.abs(p.y - m.ty) > hh) return;
+    const { scene } = this; // the button may be gone after its click
+    this.onClick();
+    playSound(scene, 'tap');
   }
 
   /** Swap to the pressed/unpressed visual (independent of the armed state). */
@@ -211,6 +222,19 @@ export class Button extends Phaser.GameObjects.Container {
       g.lineBetween(20, -22, -16, 18);
       g.lineBetween(4, 20, 20, 6);
       g.lineBetween(-4, 20, -20, 6);
+    } else if (icon === 'sound' || icon === 'muted') {
+      // A speaker, with waves or crossed out.
+      g.fillStyle(color, 1);
+      g.fillRect(-24, -8, 10, 16);
+      g.fillTriangle(-20, 0, -2, -20, -2, 20);
+      g.lineStyle(5, color, 1);
+      if (icon === 'muted') {
+        g.lineBetween(8, -9, 26, 9);
+        g.lineBetween(26, -9, 8, 9);
+      } else {
+        g.beginPath().arc(0, 0, 13, -0.8, 0.8).strokePath();
+        g.beginPath().arc(0, 0, 24, -0.8, 0.8).strokePath();
+      }
     } else {
       // Hammer: angled head + handle.
       g.fillStyle(color, 1);
