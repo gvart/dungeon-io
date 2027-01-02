@@ -48,6 +48,7 @@ describe('the real fortress in the new look', () => {
   let stage: LookStage;
   let state: FortressState;
   let heroes: Hero[];
+  let tweens: { timeScale: number };
   let frame: (time: number, dtMs: number) => void;
 
   const figures = (more: Partial<MapFigures> = {}): MapFigures => ({
@@ -69,7 +70,9 @@ describe('the real fortress in the new look', () => {
     const canvas = document.createElement('canvas');
     Object.defineProperty(canvas, 'clientWidth', { value: 720 });
     document.body.replaceChildren(canvas);
+    tweens = { timeScale: 1 };
     const scene = {
+      tweens,
       game: { canvas },
       cameras: { main: { setBackgroundColor: vi.fn() } },
       add: { container: () => ({ cameraFilter: 0, add: vi.fn() }) },
@@ -148,5 +151,22 @@ describe('the real fortress in the new look', () => {
     expect(drawn.marks).toMatchObject([{ name: 'blocked', col: 4, row: 5 }]);
     play(300);
     expect(drawn.marks).toHaveLength(0);
+  });
+
+  it('keeps up with a fight at double speed', () => {
+    const walked = (speed: number): number => {
+      tweens.timeScale = speed;
+      const to = 4 * state.cols + 3;
+      const walk = (stepFrac: number): void => {
+        heroes[0].task = { kind: 'move', path: [to - 1, to], stepFrac } as Hero['task'];
+        stage.syncHeroes(figures());
+      };
+      walk(0);
+      play(100);
+      walk(0.4);
+      play(20);
+      return drawn.heroes[0].x;
+    };
+    expect(walked(2)).toBeGreaterThan(walked(1));
   });
 });

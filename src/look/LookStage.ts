@@ -132,7 +132,9 @@ export class LookStage implements FragileStage {
 
   // --- Each frame -----------------------------------------------------------
 
-  private frame(_time: number, dtMs: number): void {
+  private frame(_time: number, realMs: number): void {
+    // A fight at double speed sets this, so that everything drawn keeps up with it.
+    const dtMs = realMs * this.parts.scene.tweens.timeScale;
     this.sinceStepMs += dtMs;
     if (this.refused && (this.refused.leftMs -= dtMs) <= 0) {
       this.refused = null;
