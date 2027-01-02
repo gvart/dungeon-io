@@ -50,6 +50,17 @@ license requires it). Record each asset here before committing it.
 | ---------------------------- | -------- | ------ | ------- | --------------------------------------------------------- |
 | `public/assets/sounds/*.mp3` | Own work | Warden | CC0 1.0 | 14 sounds, synthesised by `assets/sounds/make-sounds.mjs` |
 
+## 2.5D look (style test at `?look=1`)
+
+| Asset                                   | Source   | Author | License | Notes                                          |
+| --------------------------------------- | -------- | ------ | ------- | ---------------------------------------------- |
+| `public/assets/fonts/FortgionPixel.ttf` | Own work | Easel  | CC0 1.0 | Pixel font, drawn dot by dot for this game     |
+| `public/assets/look/icons.png`          | Own work | Easel  | CC0 1.0 | 22 menu icons, 16×16 pixels each, in one strip |
+
+> Textures and models of this look are own work too, and are drawn in code
+> (`src/look/pixelArt.ts`, `src/look/models.ts`), so they have no files. The map is
+> drawn with [three.js](https://github.com/mrdoob/three.js) (MIT), a library.
+
 ## Approved sources
 
 - [Kenney.nl](https://kenney.nl) — CC0 sprite / UI / audio packs
