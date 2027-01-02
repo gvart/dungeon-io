@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { LOOT } from '../data/loot';
 import { WAVES } from '../data/waves';
 import { createInitialFortress, indexOf } from './grid';
-import { gearNames, type Hero, heroStats, makePlayerHero } from './hero';
+import { expForLevel, gearNames, type Hero, heroStats, makePlayerHero } from './hero';
 import { drawCards, type LootCard, takeCard } from './loot';
 import type { Fighter } from './raid';
 import type { TerrainType } from './terrain';
@@ -118,6 +118,22 @@ describe('what a card does', () => {
     expect(heroStats(own).hp).toBe(maxHp);
     expect(gearNames(own, run.worn.get('a'))).toEqual(['Iron Sword', 'Leather Armor, epic']);
     expect(gearNames(own)).toEqual(['Iron Sword', 'Leather Armor']);
+  });
+
+  it('does not heal by a level that was won with the wave', () => {
+    const own = hero('a');
+    own.exp = expForLevel(1) - 1;
+    const { run, state, tick } = beforeBreak([own]);
+    const [f] = run.raid.fighters;
+    const { maxHp } = f;
+    tick();
+    expect(own.level).toBe(2);
+    expect(heroStats(own).hp).toBeGreaterThan(maxHp);
+    f.hp = 10;
+    run.cards = [{ kind: 'gear', gearId: 'iron-sword', rarity: 'common', heroId: 'a' }];
+    chooseCard(run, state, 0);
+    expect(f.hp).toBe(10);
+    expect(f.maxHp).toBe(heroStats(own).hp);
   });
 
   it('brings the strongest hero who is out back with half health', () => {

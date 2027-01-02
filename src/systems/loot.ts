@@ -122,11 +122,14 @@ export function takeCard(
       f.hp = f.maxHp * LOOT.secondWind.health;
       return;
     }
-    const now = withFind(worn.get(f.hero.id), { gearId: card.gearId, rarity: card.rarity });
+    const old = worn.get(f.hero.id);
+    // Not `f.maxHp`: that is still the one from before a level won with this wave.
+    const was = heroStats(f.hero, old).hp;
+    const now = withFind(old, { gearId: card.gearId, rarity: card.rarity });
     worn.set(f.hero.id, now);
     const { hp, attack, critPct, moveSpeed } = heroStats(f.hero, now);
     // New armor helps at once, instead of showing a hero as hurt.
-    f.hp = Math.min(hp, f.hp + Math.max(0, hp - f.maxHp));
+    f.hp = Math.min(hp, f.hp + Math.max(0, hp - was));
     Object.assign(f, { maxHp: hp, attack, critPct, moveSpeed });
   }
 }
