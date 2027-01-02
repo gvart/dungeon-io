@@ -27,14 +27,15 @@ export abstract class BaseScene extends Phaser.Scene {
   }
 
   /** Fade out, then start the target scene. Guarded against double-invocation. */
-  protected goTo(key: string): void {
+  protected goTo(key: string, data: object = {}): void {
     if (this.transitioning) return;
     this.transitioning = true;
     this.input.enabled = false;
     for (const cam of this.extraCameras) cam.fadeOut(180, 11, 14, 20);
     this.cameras.main.fadeOut(180, 11, 14, 20);
     this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
-      this.scene.start(key);
+      // Always with data, as Phaser would otherwise hand over the last one again.
+      this.scene.start(key, data);
     });
   }
 
