@@ -32,6 +32,8 @@ import type { NumberAt } from './numbers';
 import { createTestFight, type TestFight } from './testFight';
 
 const STEP_MS = 100;
+/** How long the reason for a refused skill is shown. */
+const REFUSAL_MS = 2000;
 const MAX_STEPS = 5;
 const BLOW_MS = 380;
 const FLASH_MS = 160;
@@ -63,6 +65,8 @@ class StyleTest implements HudPort {
   private landing: { events: RaidEvent[]; inMs: number }[] = [];
   private acc = 0;
   private selected: string | null = null;
+  /** Why the last skill was refused, and for how much longer to say so. */
+  private refusal = { text: '', leftMs: 0 };
   /** The camera follows the fight until the player moves it. */
   private follow = true;
   private size = { w: 1, h: 1 };
@@ -88,6 +92,7 @@ class StyleTest implements HudPort {
     this.landing = [];
     this.acc = 0;
     this.selected = null;
+    this.refusal = { text: '', leftMs: 0 };
     this.follow = true;
     this.view.resize(this.size.w, this.size.h);
     const hold = this.hold();
@@ -113,6 +118,7 @@ class StyleTest implements HudPort {
       this.react(events);
     }
     this.age(dtMs);
+    this.refusal.leftMs -= dtMs;
     this.draw();
     const cooldowns: Record<string, number> = {};
     for (const id of Object.keys(FORTRESS_SKILLS)) cooldowns[id] = skillCooldownMs(raid, id);
@@ -121,6 +127,7 @@ class StyleTest implements HudPort {
       heroesUp: raid.fighters.filter(isHeroUp).length,
       cooldowns,
       result: raid.outcome && RESULTS[raid.outcome],
+      hint: this.refusal.leftMs > 0 ? this.refusal.text : '',
     });
   }
 
@@ -171,7 +178,15 @@ class StyleTest implements HudPort {
   cast(skillId: string): void {
     const { raid, state } = this.fight;
     const events = castSkill(raid, state, skillId);
-    if (!events) return;
+    if (!events) {
+      // While a skill cools down its button says so itself.
+      if (raid.outcome || skillCooldownMs(raid, skillId) > 0) return;
+      const { refusal, refusalAllDown } = FORTRESS_SKILLS[skillId];
+      const text = raid.fighters.some(isHeroUp) ? refusal : (refusalAllDown ?? refusal);
+      this.refusal = { text, leftMs: REFUSAL_MS };
+      return;
+    }
+    this.refusal = { text: '', leftMs: 0 };
     if (skillId !== 'volley') {
       this.react(events);
       return;
