@@ -26,6 +26,7 @@ import {
   commandMove,
   type GatherNode,
   rehydratePath,
+  stepAside,
   tickWorld,
 } from '../systems/task';
 import {
@@ -683,6 +684,13 @@ export class FortressScene extends BaseScene {
     saveFortress(this.state);
   }
 
+  /** Whoever stands where something was just built steps aside. */
+  private makeRoom(col: number, row: number): void {
+    const heroes = this.heroWorld.heroes.filter((h) => !this.raid.hasFallen(h));
+    stepAside(this.state, this.terrain, heroes, col, row);
+    saveHeroes(this.heroWorld);
+  }
+
   // --- Taps on the map ----------------------------------------------------
 
   private isPointerOverUI(p: Phaser.Input.Pointer): boolean {
@@ -705,6 +713,7 @@ export class FortressScene extends BaseScene {
       let changed = false;
       if (this.selection.mode === 'build') {
         changed = placeStructure(this.state, this.terrain, col, row, this.selection.defId);
+        if (changed) this.makeRoom(col, row);
       } else if (this.selection.mode === 'clear') {
         changed = clearObstacle(this.state, this.terrain, col, row);
         if (changed) this.terrainView.eraseCell(col, row);
