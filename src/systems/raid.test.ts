@@ -618,6 +618,12 @@ describe('striking over a wall', () => {
       [two, [{ ...wall, build: 0.5 }]],
       [two, [{ ...wall, structureId: 'keep' }]],
       [two, [{ col: AT.col, row: AT.row + 1 }]],
+      // Beside the open cell between them: the two stand on the same side.
+      [two, [{ col: AT.col - 1, row: AT.row - 1 }]],
+      [two, [{ col: AT.col + 1, row: AT.row - 1 }]],
+      [{ col: AT.col - 2, row: AT.row }, [{ col: AT.col - 1, row: AT.row - 1 }]],
+      [{ col: AT.col - 2, row: AT.row }, [{ col: AT.col - 1, row: AT.row + 1 }]],
+      [{ col: AT.col - 2, row: AT.row - 2 }, [{ col: AT.col, row: AT.row - 1 }]],
       [{ col: AT.col, row: AT.row - 3 }, [wall]],
     ] as const) {
       const { state, terrain, raid } = wallField(raiderAt, walls);
