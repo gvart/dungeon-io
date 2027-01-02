@@ -229,12 +229,44 @@ export function giveUpRun(
  */
 function endRun(run: RunState, state: FortressState, terrain: readonly TerrainType[]): void {
   run.over = true;
+  const { fighters } = run.raid;
+  const fled = fighters.filter((f) => f.fled).map((f) => f.hero);
+  bringHome(
+    state,
+    terrain,
+    fled,
+    fighters.map((f) => f.hero)
+  );
+}
+
+/**
+ * Bring home whoever still stands where they fled to, while no run is under way: a
+ * save of an older build, or a page reloaded in the first wave, has nobody to do it.
+ * They are known by standing at the edge of the map without orders.
+ */
+export function bringStragglersHome(
+  state: FortressState,
+  terrain: readonly TerrainType[],
+  heroes: readonly Hero[]
+): void {
+  const atEdge = heroes.filter(
+    ({ col, row }) => col === 0 || row === 0 || col === state.cols - 1 || row === state.rows - 1
+  );
+  bringHome(state, terrain, atEdge, heroes);
+}
+
+/** Put those of `who` without orders on free cells beside the stronghold. */
+function bringHome(
+  state: FortressState,
+  terrain: readonly TerrainType[],
+  who: readonly Hero[],
+  heroes: readonly Hero[]
+): void {
   const hold = state.cells.findIndex((c) => c?.structureId === STRONGHOLD_ID);
   const home =
     hold < 0 ? undefined : { col: hold % state.cols, row: Math.floor(hold / state.cols) };
-  const heroes = run.raid.fighters.map((f) => f.hero);
-  for (const { hero, fled } of run.raid.fighters) {
-    if (!fled || hero.task.kind !== 'idle') continue;
+  for (const hero of who) {
+    if (hero.task.kind !== 'idle') continue;
     const others = heroes.filter((h) => h !== hero);
     Object.assign(hero, startCell(state, terrain, others, home));
   }

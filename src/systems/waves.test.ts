@@ -7,6 +7,7 @@ import { castSkill, type RaidEvent } from './raid';
 import { commandGuard } from './task';
 import { generateTerrain, type TerrainType } from './terrain';
 import {
+  bringStragglersHome,
   callNextWave,
   giveUpRun,
   isBreak,
@@ -213,6 +214,17 @@ describe('a run', () => {
       expect(new Set(heroes.map((h) => indexOf(state, h.col, h.row))).size).toBe(heroes.length);
       expect(heroes[1]).toMatchObject(edge[1]);
       expect(heroes[1].task.path?.at(-1)).toBe(indexOf(state, post.col, post.row));
+    });
+
+    it('finds them by their place at the edge when the run is not there any more', () => {
+      const { state, terrain, heroes, fromHold, edge } = fledGame();
+      const third = { col: heroes[2].col, row: heroes[2].row };
+      bringStragglersHome(state, terrain, heroes);
+      expect(fromHold(heroes[0])).toBeLessThanOrEqual(3);
+      expect(isWalkable(state, terrain, heroes[0].col, heroes[0].row)).toBe(true);
+      expect(heroes[1]).toMatchObject(edge[1]);
+      expect(heroes[1].task.kind).toBe('guard');
+      expect(heroes[2]).toMatchObject(third);
     });
 
     it('does so when the fortress falls too, but not in a break', () => {

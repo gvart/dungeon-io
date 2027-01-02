@@ -19,6 +19,7 @@ import {
 } from '../../systems/raid';
 import { isBetterRun, loadBestRun, recordRun, type RunScore } from '../../systems/bestRun';
 import {
+  bringStragglersHome,
   callNextWave,
   earlyBonus,
   giveUpRun,
@@ -249,14 +250,19 @@ export class FortressRaid {
     this.showWave(run);
   }
 
-  /** Go on with the run that a reload of the page interrupted, if there is one. */
+  /**
+   * Go on with the run that a reload of the page interrupted. If there is none, those
+   * who fled in an earlier one and still stand at the edge of the map come home.
+   */
   resume(): void {
-    const saved = loadRun();
-    if (this.run || !saved) return;
+    if (this.run) return;
     const { state, terrain, heroes } = this.stage;
-    this.run = resumeRun(saved, state, terrain, heroes);
+    const saved = loadRun();
+    this.run = saved && resumeRun(saved, state, terrain, heroes);
     if (!this.run) {
       clearRun();
+      bringStragglersHome(state, terrain, heroes);
+      this.host.syncHeroes();
       return;
     }
     this.bestBefore = loadBestRun();
