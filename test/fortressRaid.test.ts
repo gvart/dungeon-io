@@ -671,6 +671,7 @@ describe('raid in the Fortress scene', () => {
         cells: [...state.cells],
       };
       expect(scene.speed.visible).toBe(false);
+      scene.takeLoot(0); // the break waits for it
       const left = run!.breakLeftMs;
       play(scene, 2000);
       expect(run!.breakLeftMs).toBe(left - 2000);
