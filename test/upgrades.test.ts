@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import './phaserHeadless';
 import Phaser from 'phaser';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
