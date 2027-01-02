@@ -17,7 +17,7 @@ import {
   isUnderConstruction,
   repairStructure,
 } from './grid';
-import { findPath, findPathAdjacent } from './pathfind';
+import { findPath, findPathAdjacent, isWalkable, NEIGHBORS } from './pathfind';
 import { gatherBonus, grantExp, type Hero, heroStats, idleTask } from './hero';
 import type { TerrainType } from './terrain';
 
@@ -268,6 +268,34 @@ export function commandGather(
     progress: 0,
   };
   return true;
+}
+
+/**
+ * Make room for a building just placed at (col,row): an idle hero or a guard standing
+ * there goes to a free cell beside it, where a guard keeps guard from then on. Those
+ * walking or working are left alone, and so is everybody if all around is blocked.
+ */
+export function stepAside(
+  state: FortressState,
+  terrain: readonly TerrainType[],
+  heroes: readonly Hero[],
+  col: number,
+  row: number
+): void {
+  if (isWalkable(state, terrain, col, row)) return; // a gate
+  const beside = NEIGHBORS.map(([dc, dr]) => ({ col: col + dc, row: row + dr })).filter((c) =>
+    isWalkable(state, terrain, c.col, c.row)
+  );
+  for (const hero of heroes) {
+    const { kind, targetCol, targetRow } = hero.task;
+    const atPost = kind === 'guard' && targetCol === col && targetRow === row;
+    if (hero.col !== col || hero.row !== row || !(kind === 'idle' || atPost)) continue;
+    // A cell of one's own is better, but sharing one is no harm.
+    const ends = heroes.map((h) => h.task.path?.at(-1) ?? indexOf(state, h.col, h.row));
+    const to = beside.find((c) => !ends.includes(indexOf(state, c.col, c.row))) ?? beside[0];
+    if (!to) return;
+    (atPost ? commandGuard : commandMove)(state, terrain, hero, to.col, to.row);
+  }
 }
 
 /**
