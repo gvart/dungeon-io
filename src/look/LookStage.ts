@@ -21,6 +21,7 @@ import { arrowRangeAt, raidRoute, type RaidEvent, type RaidState } from '../syst
 import { terrainAt, type TerrainType } from '../systems/terrain';
 import { Battle } from './Battle';
 import { damageStep, SITE_STEPS } from './carve';
+import { gearSeen } from './gear';
 import { type Hurt, type Mark, MapView, type RaiderKind } from './MapView';
 import { placeOf, type Point } from './motion';
 import { NumberLabels } from './NumberLabels';
@@ -273,7 +274,8 @@ export class LookStage implements FragileStage {
     const f = fighterOf(raid, hero);
     if (f?.fled) return null;
     const at = placeOf(spot, spot.step, state.cols);
-    const base = { id: hero.id, side: 'ours' as const, at, stays: true };
+    const gear = gearSeen(hero.equipment);
+    const base = { id: hero.id, side: 'ours' as const, at, gear, stays: true };
     const duty = dutyOf(hero, (col, row) => this.groundType(col, row));
     if (!f) return { ...base, hp: 1, maxHp: 1, unhurt: true, ...duty };
     return {

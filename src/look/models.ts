@@ -47,7 +47,7 @@ const corners = (d: number, y: number, size: Vec3, skin: Skin, top?: Skin): Box[
   ].map(([x, z]) => box([x, y, z], size, skin, top));
 
 /** Heroes are mostly pale blue and steel: lighter than any ground they stand on. */
-const HERO_BODY: Box[] = [
+const HERO: Box[] = [
   limb('legLeft', 0.24, [-0.11, 0, 0], [0.16, 0.24, 0.18], '#oursDark'),
   limb('legRight', 0.24, [0.11, 0, 0], [0.16, 0.24, 0.18], '#oursDark'),
   box([0, 0.22, 0], [0.44, 0.36, 0.28], '#oursPale'),
@@ -68,33 +68,60 @@ const held = (at: Vec3, size: Vec3, skin: Skin, top?: Skin): Box =>
   limb('arm', 0.52, at, size, skin, top);
 const SHAFT = held([0.29, 0.12, 0.17], [0.07, 0.72, 0.07], '#woodDark', '#woodLight');
 
-const HERO: Box[] = [
-  ...HERO_BODY,
+/** What a hero holds, drawn with his body in the same place: nothing better, or his weapon. */
+const BLADE: Box[] = [
   held([0.29, 0.3, 0.16], [0.2, 0.05, 0.08], '#woodDark'),
   held([0.29, 0.34, 0.16], [0.08, 0.5, 0.05], '#paper'),
+];
+const SWORD: Box[] = [
+  held([0.29, 0.2, 0.17], [0.08, 0.12, 0.08], '#woodDark'),
+  held([0.29, 0.31, 0.17], [0.32, 0.07, 0.11], '#goldDark', '#gold'),
+  held([0.29, 0.38, 0.17], [0.13, 0.62, 0.06], '#stoneShine', '#paper'),
+  held([0.29, 1, 0.17], [0.07, 0.1, 0.05], '#paper'),
+];
+const WAR_AXE: Box[] = [
+  held([0.29, 0.06, 0.17], [0.08, 0.96, 0.08], '#woodDark', '#woodLight'),
+  held([0.29, 0.72, 0.17], [0.26, 0.16, 0.12], '#stoneDark', '#stoneLight'),
+  held([0.47, 0.62, 0.17], [0.13, 0.38, 0.1], '#stoneShine', '#paper'),
+  held([0.11, 0.62, 0.17], [0.13, 0.38, 0.1], '#stoneShine', '#paper'),
+  held([0.29, 1.02, 0.17], [0.09, 0.1, 0.09], '#gold', '#goldLight'),
 ];
 
 /**
  * At work a hero holds a tool, whose head tells the task: a blade, two tips, a block.
  * The heads lie across the arm, or nobody would see their shape from the front.
  */
-const WOODCUTTER: Box[] = [
-  ...HERO_BODY,
+const HATCHET: Box[] = [
   SHAFT,
   held([0.41, 0.62, 0.2], [0.2, 0.2, 0.12], '#stoneShine', '#paper'),
   held([0.53, 0.55, 0.2], [0.09, 0.34, 0.14], '#paper'),
 ];
-const MINER: Box[] = [
-  ...HERO_BODY,
+const PICK: Box[] = [
   SHAFT,
   held([0.4, 0.76, 0.18], [0.3, 0.12, 0.13], '#stoneDark', '#stoneLight'),
   held([0.59, 0.64, 0.18], [0.12, 0.17, 0.11], '#stoneDark', '#stoneLight'),
   held([0.21, 0.64, 0.24], [0.12, 0.17, 0.11], '#stoneDark', '#stoneLight'),
 ];
-const BUILDER: Box[] = [
-  ...HERO_BODY,
-  SHAFT,
-  held([0.29, 0.68, 0.17], [0.22, 0.22, 0.4], '#gold', '#goldLight'),
+const HAMMER: Box[] = [SHAFT, held([0.29, 0.68, 0.17], [0.22, 0.22, 0.4], '#gold', '#goldLight')];
+
+/**
+ * What a hero wears over his body. It stands out further than the outline is wide,
+ * or the outline of the body would show through it in dark slits. The blue badge stays.
+ */
+const LEATHER: Box[] = [
+  box([0, 0.3, 0], [0.54, 0.27, 0.4], '#wood', '#woodLight'),
+  box([0, 0.21, 0], [0.56, 0.1, 0.42], '#woodDark', '#woodLight'),
+  box([0, 0.2, 0.22], [0.15, 0.12, 0.03], '#gold'),
+  box([0, 0.35, 0.205], [0.14, 0.16, 0.02], '#ours'),
+];
+const PLATE: Box[] = [
+  box([0, 0.28, 0], [0.54, 0.3, 0.4], '#stoneShine', '#paper'),
+  box([0, 0.2, 0], [0.57, 0.09, 0.43], '#goldDark', '#gold'),
+  box([0, 0.34, 0.205], [0.14, 0.18, 0.02], '#ours'),
+  box([-0.37, 0.47, 0], [0.24, 0.17, 0.36], '#stoneShine', '#paper'),
+  box([0.37, 0.47, 0], [0.24, 0.17, 0.36], '#stoneShine', '#paper'),
+  box([-0.43, 0.64, 0], [0.1, 0.07, 0.3], '#gold', '#goldLight'),
+  box([0.43, 0.64, 0], [0.1, 0.07, 0.3], '#gold', '#goldLight'),
 ];
 
 /** Floats beside a hero who is about to run away. */
@@ -284,9 +311,14 @@ const ARROW: Box[] = [
 
 export const MODELS = {
   hero: HERO,
-  woodcutter: WOODCUTTER,
-  miner: MINER,
-  builder: BUILDER,
+  blade: BLADE,
+  'iron-sword': SWORD,
+  'war-axe': WAR_AXE,
+  woodcutter: HATCHET,
+  miner: PICK,
+  builder: HAMMER,
+  'leather-armor': LEATHER,
+  'plate-armor': PLATE,
   raider: RAIDER,
   runner: RUNNER,
   brute: BRUTE,

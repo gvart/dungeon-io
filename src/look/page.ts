@@ -4,6 +4,7 @@
  * writes to a save. `?look=1&mine=1` shows it in a copy of the own fortress.
  */
 import Phaser from 'phaser';
+import { gearSeen } from './gear';
 import { RAID_RULES } from '../data/enemies';
 import { MORALE } from '../data/morale';
 import { FORTRESS_SKILLS } from '../data/fortressSkills';
@@ -191,6 +192,7 @@ class StyleTest implements HudPort {
           (f): Member => ({
             id: f.hero.id,
             side: 'ours',
+            gear: gearSeen(f.hero.equipment),
             at: placeOf(f.hero, f.step ?? f.hero.task, state.cols),
             hp: f.hp,
             maxHp: f.maxHp,

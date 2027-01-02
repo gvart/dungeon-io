@@ -30,6 +30,7 @@ import { type BorderCell, borderCells } from './border';
 import { keepInside, LENS, reachOf, TILT } from './camera';
 import { type Buildable, damaged, damageStep, site, SITE_STEPS } from './carve';
 import { MARK_NAMES, type MarkName, paintMark } from './marks';
+import { type Armour, ARMOURS, type Weapon, WEAPONS } from './gear';
 import { type Box, buildModel, type ModelArrays, MODELS, type Skin } from './models';
 import { type Colour, PALETTE } from './palette';
 import { noise, paint, TEXELS, TEXTURE_NAMES } from './pixelArt';
@@ -58,8 +59,10 @@ export interface Pawn {
   selected: boolean;
   /** Which of the raiders it is; heroes have none. */
   kind?: RaiderKind;
-  /** What a hero is working as; without it he holds his sword. */
+  /** What a hero is working as: then he holds the tool for it instead of his weapon. */
   work?: Work;
+  weapon?: Weapon;
+  armour?: Armour;
   /** Share of morale left; without it the bar shows health alone. */
   morale?: number;
   /** Keeps the post he stands on. */
@@ -74,7 +77,9 @@ export interface Hurt {
   health: number;
 }
 export type Work = 'woodcutter' | 'miner' | 'builder';
-const HERO_KINDS: readonly ('hero' | Work)[] = ['hero', 'woodcutter', 'miner', 'builder'];
+type Held = 'blade' | Weapon | Work;
+const HELD: readonly Held[] = ['blade', ...WEAPONS, 'woodcutter', 'miner', 'builder'];
+const heldBy = (hero: Pawn): Held => hero.work ?? hero.weapon ?? 'blade';
 export type RaiderKind = 'raider' | 'runner' | 'brute';
 const RAIDER_KINDS: readonly RaiderKind[] = ['raider', 'runner', 'brute'];
 
@@ -396,7 +401,8 @@ type Crowds = Record<
   | StructureModel
   | RaiderKind
   | 'hero'
-  | Work
+  | Held
+  | Armour
   | 'tree'
   | 'rock'
   | 'arrow'
@@ -478,7 +484,8 @@ export class MapView {
     const raiders = (kind: RaiderKind) =>
       new Crowd(this.scene, MODELS[kind], MOST_RAIDERS, raiderLayers, 5, true);
     const heroLayers = [hiddenOutline, hidden('oursLight'), pawn, pawnOutline];
-    const heroes = (kind: 'hero' | Work) =>
+    // A body and what it holds and wears: one crowd for each, in the same places.
+    const heroes = (kind: 'hero' | Held | Armour) =>
       new Crowd(this.scene, MODELS[kind], MOST_HEROES, heroLayers, 5.5, true);
     // The "!" must be read at once, so nothing hides any of it.
     const alarmLayers = [
@@ -501,9 +508,14 @@ export class MapView {
       runner: raiders('runner'),
       brute: raiders('brute'),
       hero: heroes('hero'),
+      blade: heroes('blade'),
+      'iron-sword': heroes('iron-sword'),
+      'war-axe': heroes('war-axe'),
       woodcutter: heroes('woodcutter'),
       miner: heroes('miner'),
       builder: heroes('builder'),
+      'leather-armor': heroes('leather-armor'),
+      'plate-armor': heroes('plate-armor'),
       alarm: new Crowd(this.scene, MODELS.alarm, MOST_HEROES, alarmLayers, 10),
       chosen: new Crowd(this.scene, MODELS.chosen, 4, [solid, outline], 1),
       banner: new Crowd(this.scene, MODELS.banner, MOST_HEROES, [solid, outline], 1),
@@ -875,9 +887,16 @@ export class MapView {
         blow < 0.35 ? -blow * 2.4 : blow < 0.6 ? -0.84 + (blow - 0.35) * 10 : 4.15 * (1 - blow);
       pose.set(swing * 0.75, blow > 0 ? arm : -swing * 0.3, pawn.flash, 0);
     };
-    for (const kind of HERO_KINDS) {
-      this.crowds[kind].set(
-        heroes.filter((p) => (p.work ?? 'hero') === kind),
+    this.crowds.hero.set(heroes, stand);
+    for (const held of HELD) {
+      this.crowds[held].set(
+        heroes.filter((p) => heldBy(p) === held),
+        stand
+      );
+    }
+    for (const armour of ARMOURS) {
+      this.crowds[armour].set(
+        heroes.filter((p) => p.armour === armour),
         stand
       );
     }

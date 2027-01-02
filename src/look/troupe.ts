@@ -4,6 +4,7 @@
  * each tick where everybody is ({@link Troupe.observe}); {@link Troupe.pawns} then
  * gives, for any moment in between, what a {@link MapView} is to draw.
  */
+import type { SeenGear } from './gear';
 import type { Pawn, RaiderKind, Work } from './MapView';
 import type { Hero } from '../systems/hero';
 import type { TerrainType } from '../systems/terrain';
@@ -47,6 +48,7 @@ export interface Member {
   /** What a hero is busy with, and the middle of the cell where. */
   work?: Work;
   workAt?: Point;
+  gear?: SeenGear;
   guard?: boolean;
   morale?: number;
   alarm?: boolean;
@@ -229,6 +231,7 @@ export class Troupe {
         selected: m.id === selected,
         kind: m.kind,
         work: up ? m.work : undefined,
+        ...m.gear,
         guard: up && m.guard,
         morale: m.morale,
         alarm: up && m.alarm,
