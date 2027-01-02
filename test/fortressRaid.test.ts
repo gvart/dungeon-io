@@ -13,6 +13,7 @@ import { generateTerrain } from '../src/systems/terrain';
 import type { Button } from '../src/ui/Button';
 import { ResultsScene } from '../src/scenes/Results';
 import { loadBestRun } from '../src/systems/bestRun';
+import { loadRun, RUN_SAVE_KEY } from '../src/systems/runSave';
 import type { RunState } from '../src/systems/waves';
 
 /** Boots the real FortressScene and plays raids through its update loop. */
@@ -146,6 +147,11 @@ const SEED = 4;
 let game: Phaser.Game;
 
 async function boot(withStronghold: boolean): Promise<Internals> {
+  saveFortress(newFortress(withStronghold));
+  return bootPage();
+}
+
+function newFortress(withStronghold: boolean): FortressState {
   const state = createInitialFortress(SEED);
   if (withStronghold) {
     const terrain = generateTerrain(SEED, state.cols, state.rows);
@@ -155,7 +161,11 @@ async function boot(withStronghold: boolean): Promise<Internals> {
       break;
     }
   }
-  saveFortress(state);
+  return state;
+}
+
+/** Load the page with what is in the storage. */
+async function bootPage(): Promise<Internals> {
   await new Promise<void>((resolve) => {
     game = new Phaser.Game({
       type: Phaser.HEADLESS,
@@ -510,6 +520,53 @@ describe('raid in the Fortress scene', () => {
     expect(again.raid!.fighters.every((f) => f.hp === f.maxHp)).toBe(true);
   }, 20000);
 
+  it('goes on with the run after a reload in the middle of a wave', async () => {
+    const scene = await boot(true);
+    scene.beginRaid();
+    expect(loadRun()).toBeNull(); // wave 1 has no break before it
+    winWave(scene);
+    scene.raid!.fighters[0].hp = 7;
+    scene.raid!.fighters[1].hp = 0;
+    play(scene, 1000);
+    tap(scene.nextWave);
+    play(scene, 3000);
+    const { resources } = scene.state;
+    const saved = loadRun()!;
+    expect(saved).toMatchObject({ wave: 1, beaten: 1 });
+    game.destroy(true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const again = await bootPage();
+    expect(again.run).toMatchObject({ wave: 1, beaten: 1, resumed: true, over: false });
+    expect(again.raidAlert.text).toBe('Your run goes on\nWave 2 in 20');
+    expect(again.raidHint.text).toBe('');
+    expect(again.nextWave.visible).toBe(true);
+    expect(again.footer.back.visible).toBe(false);
+    expect(again.raid!.fighters.map((f) => f.hp)).toEqual(saved.fighters.map((f) => f.hp));
+    play(again, 1000);
+    tap(again.nextWave);
+    expect(again.run).toMatchObject({ wave: 2, beaten: 1, resumed: false });
+    expect(again.state.resources).toBe(resources); // the bonus was paid before
+
+    for (const f of again.raid!.fighters) f.hp = 0;
+    play(again, 200_000, () => again.run!.over);
+    expect(loadRun()).toBeNull();
+    expect(await results()).toContain('A new best run!');
+  }, 20000);
+
+  it('starts as always when the saved run does not fit, and keeps the other saves', async () => {
+    localStorage.setItem(
+      RUN_SAVE_KEY,
+      JSON.stringify({ v: 1, seed: 1, wave: 3, beaten: 3, felled: 9, clockMs: 5, fighters: [] })
+    );
+    const scene = await boot(true);
+    expect(scene.run).toBeNull();
+    expect(scene.footer.raid.visible).toBe(true);
+    expect(localStorage.getItem(RUN_SAVE_KEY)).toBeNull();
+    expect(scene.heroWorld.heroes).toHaveLength(3);
+    expect(loadFortress()).not.toBeNull();
+  }, 20000);
+
   it('gives up in a fight only on a second, later tap', async () => {
     const scene = await boot(true);
     expect(scene.giveUp.visible).toBe(false);
@@ -536,6 +593,7 @@ describe('raid in the Fortress scene', () => {
     expect(texts).toContain('A new best run!');
     expect(loadBestRun()!.waves).toBe(1);
     expect(loadFortress()!.resources).toBe(resources);
+    expect(loadRun()).toBeNull();
   }, 20000);
 
   it('stops asking by itself after 3 s', async () => {
