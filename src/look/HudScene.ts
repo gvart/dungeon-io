@@ -41,6 +41,8 @@ export interface HudState {
   cooldowns: Record<string, number>;
   /** Shown in the middle when the fight is over. */
   result: string | null;
+  /** Why a skill was refused, or empty. */
+  hint: string;
 }
 
 /** A button: ink rim, light edge above, dark edge below; pressed it sinks. */
@@ -137,6 +139,9 @@ export class HudScene extends Phaser.Scene {
   private backButton!: PixelButton;
   private readonly skills = new Map<string, PixelButton>();
   private result!: Phaser.GameObjects.Container;
+  private hint!: Phaser.GameObjects.Container;
+  private hintBack!: Phaser.GameObjects.Graphics;
+  private hintText!: Phaser.GameObjects.Text;
   private resultText!: Phaser.GameObjects.Text;
   private numbers: RisingNumber[] = [];
   private readonly labels = new Map<RisingNumber, Phaser.GameObjects.Text>();
@@ -161,7 +166,8 @@ export class HudScene extends Phaser.Scene {
     this.input.on('pointermove', (p: Phaser.Input.Pointer) => this.moved(p));
     this.input.on('pointerup', (p: Phaser.Input.Pointer) => {
       if (this.touch && !this.touch.moved) this.port.tap(p.x, p.y);
-      if (!this.input.pointer1.isDown && !this.input.pointer2.isDown) this.pinch = 0;
+      // With any finger gone the distance is void: the next one may come down elsewhere.
+      this.pinch = 0;
       this.touch = null;
     });
     this.input.on('wheel', (p: Phaser.Input.Pointer, _over: unknown, _dx: number, dy: number) =>
@@ -204,6 +210,10 @@ export class HudScene extends Phaser.Scene {
     again.setPosition(60, 78);
     this.result = this.add.container(0, 0, [box, this.resultText, again]).setVisible(false);
 
+    this.hintBack = this.add.graphics();
+    this.hintText = pixelText(this, '', 20, 'paper').setOrigin(0.5, 0).setPosition(0, 6);
+    this.hint = this.add.container(0, 0, [this.hintBack, this.hintText]).setVisible(false);
+
     this.scale.on('resize', () => this.layout());
     this.layout();
   }
@@ -215,6 +225,7 @@ export class HudScene extends Phaser.Scene {
     [...this.skills.values()].forEach((b, i) =>
       b.setPosition(Math.round(width / 2 - 158 + i * 166), height - 56 - 20)
     );
+    this.hint.setPosition(Math.round(width / 2), height - 56 - 20 - 46);
     this.result.setPosition(Math.round(width / 2 - 140), Math.round(height * 0.36));
     this.port.resize(width, height);
   }
@@ -264,8 +275,19 @@ export class HudScene extends Phaser.Scene {
       button.draw(left / cooldownMs, left > 0 ? `${Math.ceil(left / 1000)} s` : name);
       button.setVisible(state.result === null);
     }
+    this.say(state.result === null ? state.hint : '');
     this.result.setVisible(state.result !== null);
     if (state.result) set(this.resultText, state.result);
+  }
+
+  private say(hint: string): void {
+    this.hint.setVisible(hint !== '');
+    if (hint === '' || hint === this.hintText.text) return;
+    this.hintText.setText(hint);
+    const wide = 2 * Math.ceil(this.hintText.width / 2) + 24;
+    this.hintBack.clear();
+    this.hintBack.fillStyle(hex('ink')).fillRect(-wide / 2, 0, wide, 36);
+    this.hintBack.fillStyle(hex('panel')).fillRect(-wide / 2 + 2, 2, wide - 4, 32);
   }
 
   update(_time: number, dt: number): void {
