@@ -179,7 +179,8 @@ void main() {
             (vSkin - ${TEXTURE_NAMES.length}) / ${TEXELS});
   vec3 c = texelFetch(skins, dot_, 0).rgb * vLight * dusk;
   c = mix(c, vec3(1.0, 0.96, 0.86), vFlash);
-  // A hidden shape keeps its light and dark sides, so that two behind one wall stay two.
+  // A hidden shape keeps half of its own colours and its light and dark sides, so that
+  // two behind one wall stay two, and the sides differ in brightness too.
   c = mix(c, flat_.rgb * (seeThrough ? vLight : 1.0), flat_.a);
   float edge = max(smoothstep(-0.3, -2.4, vWorld.y), 0.45 * smoothstep(far, far - 7.0, vWorld.z));
   vec2 past = max(-vWorld.xz, vWorld.xz - land);
@@ -347,7 +348,7 @@ export class MapView {
       outline: OUTLINE,
       flat: 'ink',
     });
-    // What something hides of a pawn shows through it, as a shape in the colour of its side.
+    // What something hides of a pawn shows through it, as a shape tinted in the colour of its side.
     const hidden = (flat: Colour) => this.material({ pawn: true, flat, hidden: true, holes: true });
     const hiddenOutline = this.material({
       pawn: true,
@@ -415,7 +416,7 @@ export class MapView {
       uniforms: {
         skins: { value: this.skins },
         outline: { value: o.outline ?? 0 },
-        flat_: { value: new Vector4(flat.x, flat.y, flat.z, o.flat ? 1 : 0) },
+        flat_: { value: new Vector4(flat.x, flat.y, flat.z, o.flat ? (o.holes ? 0.5 : 1) : 0) },
         dusk: { value: this.dusk },
         haze: { value: rgb('haze') },
         far: { value: 3 },
