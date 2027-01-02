@@ -134,7 +134,9 @@ describe('what comes in a wave', () => {
     const total = waveCounts(3, 9);
     for (const [enemyId, count] of Object.entries(total)) {
       const own = groups.filter((g) => g.enemyId === enemyId);
-      expect(own.map((g) => g.atMs)).toEqual([0, 10_000, 20_000]);
+      // One or two of a kind are too few for three parts: they come later.
+      const times = count < 3 ? [10_000, 20_000].slice(0, count) : [0, 10_000, 20_000];
+      expect(own.map((g) => g.atMs)).toEqual(times);
       expect(own.reduce((n, g) => n + g.count, 0)).toBe(count);
     }
   });
