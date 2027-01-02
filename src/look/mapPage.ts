@@ -4,9 +4,11 @@
  */
 import type Phaser from 'phaser';
 import { MAKE_STAGE, type MakeStage } from '../scenes/fortress/MapStage';
+import { PhaserStage } from '../scenes/fortress/PhaserStage';
 import { hasWebGL2 } from './hasWebGL2';
 import { LookStage } from './LookStage';
 import { FONT } from './pixelText';
+import { type FragileStage, SpareStage } from './SpareStage';
 
 export async function startWithNewMap(
   boot: (config?: Phaser.Types.Core.GameConfig) => Phaser.Game
@@ -21,7 +23,23 @@ export async function startWithNewMap(
     () => document.fonts.add(font),
     () => undefined
   );
-  const make: MakeStage = (parts) => new LookStage(parts);
+  // Graphics that were lost for good once are not asked for again before a reload.
+  let isLost = false;
+  const makeSpare: MakeStage = (parts) => {
+    isLost = true;
+    return new PhaserStage(parts);
+  };
+  const make: MakeStage = (parts) => {
+    if (isLost) return new PhaserStage(parts);
+    let look: FragileStage;
+    try {
+      look = new LookStage(parts);
+    } catch (error) {
+      console.warn('The new map cannot be drawn:', error);
+      return makeSpare(parts);
+    }
+    return new SpareStage(parts, look, makeSpare);
+  };
   boot({
     transparent: true,
     callbacks: { preBoot: (game) => game.registry.set(MAKE_STAGE, make) },

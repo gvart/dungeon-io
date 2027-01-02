@@ -4,13 +4,7 @@ import { RAID_RULES } from '../data/enemies';
 import type { FortressSkillEffect } from '../data/fortressSkills';
 import { MORALE } from '../data/morale';
 import { STRONGHOLD_ID } from '../data/structures';
-import type {
-  MapFigures,
-  MapStage,
-  ScreenPoint,
-  Spot,
-  StageParts,
-} from '../scenes/fortress/MapStage';
+import type { MapFigures, ScreenPoint, Spot, StageParts } from '../scenes/fortress/MapStage';
 import { fighterOf, spotOf } from '../scenes/fortress/spots';
 import { STEP_MS } from '../scenes/fortress/simStep';
 import {
@@ -30,6 +24,7 @@ import { damageStep, SITE_STEPS } from './carve';
 import { type Mark, MapView, type RaiderKind } from './MapView';
 import { placeOf, type Point } from './motion';
 import { NumberLabels } from './NumberLabels';
+import type { FragileStage } from './SpareStage';
 import { dutyOf, type Member } from './troupe';
 
 /** How near to a hero's chest a touch must be, in CSS pixels. */
@@ -41,10 +36,11 @@ const GLIDE_MS = 350;
 const KINDS: readonly string[] = ['raider', 'runner', 'brute'] satisfies RaiderKind[];
 
 /** The map in pixel 2.5D: three.js draws on a canvas of its own under Phaser's. */
-export class LookStage implements MapStage {
+export class LookStage implements FragileStage {
   private readonly parts: StageParts;
   private readonly view: MapView;
   private readonly battle: Battle;
+  private readonly layer: Phaser.GameObjects.Container;
   private readonly numbers: NumberLabels;
   /** Names for the raids, as raiders of each one are numbered from the start. */
   private readonly raids = new WeakMap<RaidState, number>();
@@ -70,9 +66,9 @@ export class LookStage implements MapStage {
     over.before(this.view.canvas);
     scene.cameras.main.setBackgroundColor('rgba(0,0,0,0)');
 
-    const layer = scene.add.container(0, 0);
-    layer.cameraFilter |= uiCamera.id;
-    this.numbers = new NumberLabels(scene, () => 1 / this.cssPerUnit(), layer);
+    this.layer = scene.add.container(0, 0);
+    this.layer.cameraFilter |= uiCamera.id;
+    this.numbers = new NumberLabels(scene, () => 1 / this.cssPerUnit(), this.layer);
     this.battle = new Battle(this.view, state.cols, (n) => this.numbers.show(n));
 
     this.fit();
@@ -81,12 +77,20 @@ export class LookStage implements MapStage {
 
     scene.scale.on(Phaser.Scale.Events.RESIZE, this.fit, this);
     scene.events.on(Phaser.Scenes.Events.POST_UPDATE, this.frame, this);
-    scene.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
-      scene.scale.off(Phaser.Scale.Events.RESIZE, this.fit, this);
-      scene.events.off(Phaser.Scenes.Events.POST_UPDATE, this.frame, this);
-      this.view.canvas.remove();
-      this.view.dispose();
-    });
+  }
+
+  get canvas(): HTMLCanvasElement {
+    return this.view.canvas;
+  }
+
+  /** Whoever made the stage ends it, with the scene or before. */
+  destroy(): void {
+    const { scene } = this.parts;
+    scene.scale.off(Phaser.Scale.Events.RESIZE, this.fit, this);
+    scene.events.off(Phaser.Scenes.Events.POST_UPDATE, this.frame, this);
+    this.layer.destroy();
+    this.view.canvas.remove();
+    this.view.dispose();
   }
 
   // --- Size and places ------------------------------------------------------
