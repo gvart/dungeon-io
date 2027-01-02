@@ -28,7 +28,6 @@ export class MapInput {
   private readonly uiPointers = new Set<number>();
   private downX = 0;
   private downY = 0;
-  private downTime = 0;
   private pinchPrevDist = 0;
 
   constructor(
@@ -71,7 +70,6 @@ export class MapInput {
     this.gesture = 'pending';
     this.downX = p.x;
     this.downY = p.y;
-    this.downTime = this.scene.time.now;
   }
 
   private onPointerMove(p: Phaser.Input.Pointer): void {
@@ -115,7 +113,9 @@ export class MapInput {
     }
     if (this.gesture === 'pending') {
       const moved = Phaser.Math.Distance.Between(p.x, p.y, this.downX, this.downY);
-      if (this.scene.time.now - this.downTime < TAP_MAX_MS && moved < DRAG_THRESHOLD) {
+      // The touch's own times: the scene's clock moves once per frame, so one
+      // slow frame would turn a short tap into a long press.
+      if (p.upTime - p.downTime < TAP_MAX_MS && moved < DRAG_THRESHOLD) {
         this.host.onTap(p);
       }
       this.gesture = 'none';
