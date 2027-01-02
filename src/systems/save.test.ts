@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { STARTING_RESOURCES, STRONGHOLD_ID } from '../data/structures';
 import { advanceBuild, createInitialFortress, getCell, placeStructure } from './grid';
 import { type TerrainType } from './terrain';
@@ -12,6 +12,7 @@ import {
   serialize,
 } from './save';
 
+const V2_KEY = 'fortgion.save.v2';
 const V1_KEY = 'fortgion.save.v1';
 
 /** Minimal in-memory localStorage stub for the node test environment. */
@@ -90,6 +91,14 @@ describe('serialize / deserialize', () => {
     expect(getCell(back, 0, 0)).toEqual({ structureId: 'wall' });
   });
 
+  it('round-trips damage, on finished structures and on building sites', () => {
+    const s = createInitialFortress(1);
+    s.cells[3] = { structureId: 'wall', damage: 12.5 };
+    s.cells[4] = { structureId: 'gate', build: 0.5, damage: 10 };
+    const back = deserialize(JSON.parse(JSON.stringify(serialize(s))))!;
+    expect(back.cells).toEqual(s.cells);
+  });
+
   it('rejects wrong-version or malformed data', () => {
     expect(deserialize(null)).toBeNull();
     expect(deserialize({ v: 1, cols: 7, rows: 9, resources: 0, placed: [] })).toBeNull();
@@ -119,6 +128,31 @@ describe('saveFortress / loadFortress', () => {
     expect(localStorage.getItem(SAVE_KEY)).toBeNull();
   });
 
+  /** As version 2 wrote it: a finished stronghold, a wall, a tower half built. */
+  const V2_SAVE =
+    '{"v":2,"cols":16,"rows":24,"resources":85,"level":2,"seed":4242,"cleared":[17,33],' +
+    '"placed":[[8,11,"stronghold"],[7,10,"wall"],[9,10,"tower",0.5]]}';
+
+  it('migrates a v2 save whole, with nothing damaged', () => {
+    localStorage.setItem(V2_KEY, V2_SAVE);
+    const loaded = loadFortress()!;
+    expect(loaded).toMatchObject({ resources: 85, level: 2, seed: 4242, cleared: [17, 33] });
+    expect(getCell(loaded, 8, 11)).toEqual({ structureId: 'stronghold' });
+    expect(getCell(loaded, 7, 10)).toEqual({ structureId: 'wall' });
+    expect(getCell(loaded, 9, 10)).toEqual({ structureId: 'tower', build: 0.5 });
+    expect(localStorage.getItem(V2_KEY)).toBeNull();
+    expect(loadFortress()).toEqual(loaded); // now from the new save
+  });
+
+  it('keeps the v2 save while the new one cannot be written', () => {
+    localStorage.setItem(V2_KEY, V2_SAVE);
+    vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new Error('quota');
+    });
+    expect(loadFortress()!.seed).toBe(4242);
+    expect(localStorage.getItem(V2_KEY)).toBe(V2_SAVE);
+  });
+
   it('migrates a legacy v1 save: keeps resources, starts fresh', () => {
     localStorage.setItem(
       V1_KEY,
@@ -129,7 +163,7 @@ describe('saveFortress / loadFortress', () => {
     expect(loaded!.resources).toBe(73);
     expect(loaded!.cols).toBe(createInitialFortress().cols);
     expect(loaded!.cells.filter((c) => c !== null)).toHaveLength(0);
-    // v1 key is consumed and a v2 save written.
+    // v1 key is consumed and a new save written.
     expect(localStorage.getItem(V1_KEY)).toBeNull();
     expect(localStorage.getItem(SAVE_KEY)).not.toBeNull();
   });

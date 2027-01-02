@@ -481,3 +481,77 @@ describe('determinism and balance', () => {
     }
   });
 });
+
+describe('a guard beside a tower', () => {
+  const POST = { col: HOLD.col - 1, row: HOLD.row - 1 };
+  /** A tower next to the stronghold, one raider, and a guard on the post between. */
+  function towerField(tower: { build?: number } = {}) {
+    const { state, terrain } = field();
+    state.cells[indexOf(state, HOLD.col, HOLD.row - 1)] = { structureId: 'tower', ...tower };
+    const guard = hero('a', POST.col, POST.row);
+    commandGuard(state, terrain, guard, POST.col, POST.row);
+    const raid = startRaid(state, terrain, [guard], 1, band(1))!;
+    const [raider] = raid.raiders;
+    raider.hp = 1e6;
+    return { state, terrain, guard, raid, raider };
+  }
+
+  it('shoots a raider 5 cells away, but not 6', () => {
+    for (const [apart, shots] of [
+      [5, 1],
+      [6, 0],
+    ]) {
+      const { state, terrain, raid, raider } = towerField();
+      Object.assign(raider, { col: POST.col, row: POST.row - apart });
+      const events = tickRaid(raid, state, terrain, TICK);
+      expect(events.filter((e) => e.type === 'arrowShot')).toHaveLength(shots);
+      expect(events.filter((e) => e.type === 'raiderHit')).toHaveLength(shots);
+    }
+  });
+
+  it('does the full attack, and stays at the post', () => {
+    const { state, terrain, guard, raid, raider } = towerField();
+    raid.fighters[0].critPct = 0;
+    Object.assign(raider, { col: POST.col, row: POST.row - 4 });
+    const hit = tickRaid(raid, state, terrain, TICK).find((e) => e.type === 'raiderHit');
+    expect(hit).toMatchObject({ damage: raid.fighters[0].attack });
+    run(raid, state, terrain, 1500);
+    expect([guard.col, guard.row]).toEqual([POST.col, POST.row]);
+  });
+
+  it('shoots the nearest', () => {
+    const { state, terrain, raid, raider } = towerField();
+    const near = { ...raider, id: 'near', col: POST.col, row: POST.row - 3 };
+    raid.raiders.push(near);
+    Object.assign(raider, { col: POST.col, row: POST.row - 5 });
+    const shot = tickRaid(raid, state, terrain, TICK).find((e) => e.type === 'arrowShot');
+    expect(shot).toMatchObject({ raiderId: 'near' });
+  });
+
+  it('does not shoot from a tower still being built', () => {
+    const { state, terrain, raid, raider } = towerField({ build: 0.5 });
+    Object.assign(raider, { col: POST.col, row: POST.row - 4 });
+    expect(tickRaid(raid, state, terrain, TICK)).toEqual([]);
+  });
+
+  it('walks to a post beside a tower before shooting from it', () => {
+    const { state, terrain, guard, raid, raider } = towerField();
+    Object.assign(guard, { col: POST.col - 3, row: POST.row });
+    guard.task = { kind: 'guard', targetCol: POST.col, targetRow: POST.row };
+    Object.assign(raider, { col: POST.col, row: POST.row - 8 });
+    const events = run(raid, state, terrain, 6000);
+    expect([guard.col, guard.row]).toEqual([POST.col, POST.row]);
+    expect(events.some((e) => e.type === 'arrowShot')).toBe(true);
+  });
+});
+
+it('leaves the damage of a raid on the structure', () => {
+  const { state, terrain } = lane();
+  const wall = indexOf(state, 0, 5);
+  state.cells[wall] = { structureId: 'wall' };
+  const raid = startRaid(state, terrain, [], 1, band(1))!;
+  for (let t = 0; t < 60_000 && !state.cells[wall]?.damage; t += TICK) {
+    tickRaid(raid, state, terrain, TICK);
+  }
+  expect(state.cells[wall]).toEqual({ structureId: 'wall', damage: 6 });
+});

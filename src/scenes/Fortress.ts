@@ -41,6 +41,7 @@ import { isWalkable } from '../systems/pathfind';
 import { TerrainRenderer } from './fortress/TerrainRenderer';
 import { MapCamera } from './fortress/MapCamera';
 import { HeroSprite } from './fortress/HeroSprite';
+import { StructureMarks } from './fortress/StructureMarks';
 import { CELL, cellCenter, PAWN_RADIUS, stepPos } from './fortress/cells';
 import { FortressRaid } from './fortress/FortressRaid';
 import { MapInput } from './fortress/MapInput';
@@ -82,6 +83,7 @@ export class FortressScene extends BaseScene {
 
   private structGfx!: Phaser.GameObjects.Graphics;
   private gridGfx!: Phaser.GameObjects.Graphics;
+  private marks!: StructureMarks;
   private sprites: Phaser.GameObjects.Image[] = [];
   private labels: Phaser.GameObjects.Text[] = [];
 
@@ -142,7 +144,8 @@ export class FortressScene extends BaseScene {
 
     this.structGfx = this.add.graphics().setDepth(10);
     this.structLayer = this.add.container(0, 0, [this.structGfx]);
-    this.mapLayer.add(this.structLayer);
+    this.marks = new StructureMarks(this, this.state, this.terrain);
+    this.mapLayer.add([this.structLayer, this.marks.root]);
     this.gridGfx = this.add.graphics().setDepth(20).setVisible(false);
     this.mapLayer.add(this.gridGfx);
     this.drawGridLines(mapW, mapH);
@@ -340,6 +343,7 @@ export class FortressScene extends BaseScene {
   update(_t: number, dt: number): void {
     if (!this.heroWorld) return;
     if (this.raid.isActive()) this.raid.update(dt);
+    this.marks.sync(this.heroPanel.armedCommand() === 'guard');
     if (this.raid.isFighting()) {
       this.acc = 0; // the world stands still meanwhile
       return;

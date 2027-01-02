@@ -42,6 +42,8 @@ export interface StructureDef {
   removable?: boolean;
   /** Whether heroes can walk through this cell (gates). Absent = blocks pathing. */
   passable?: boolean;
+  /** How far (cells) a hero on guard beside it shoots, once it is finished. */
+  arrowRange?: number;
   /** Places for heroes it adds once finished (see `heroPlaces.ts`). */
   heroPlaces?: number;
   /** Fill color for the drawn fallback (HEX number). */
@@ -104,9 +106,10 @@ export const STRUCTURES: Record<string, StructureDef> = {
     cost: 35,
     requiredLevel: 2,
     hp: 120,
+    arrowRange: 5,
     fillColor: 0x4f6d9e,
     texKey: 'struct-tower',
-    desc: 'High ground for defenders. Requires level 2.',
+    desc: 'A hero on guard beside it shoots far. Requires level 2.',
   },
   keep: {
     id: 'keep',

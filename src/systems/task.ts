@@ -8,7 +8,15 @@
  * `dtMs`, the simulation is fully reproducible and unit-testable.
  */
 
-import { advanceBuild, type FortressState, getCell, indexOf, isUnderConstruction } from './grid';
+import {
+  advanceBuild,
+  type FortressState,
+  getCell,
+  indexOf,
+  isDamaged,
+  isUnderConstruction,
+  repairStructure,
+} from './grid';
 import { findPath, findPathAdjacent } from './pathfind';
 import { gatherBonus, grantExp, type Hero, heroStats, idleTask } from './hero';
 import type { TerrainType } from './terrain';
@@ -57,6 +65,8 @@ export interface WorldTickResult {
 const ASSIST_RATE = 0.2;
 /** Build progress per second a site gains on its own (no hero). */
 const PASSIVE_BUILD_RATE = 0.04;
+/** Share of a structure's full health a hero repairs per second (at work speed 1). */
+const REPAIR_RATE = 0.1;
 /** Resource units gathered per second (at work speed 1). */
 const GATHER_RATE = 0.6;
 /** Experience granted per gathered unit and per assisted build completion. */
@@ -142,16 +152,14 @@ export function tickWorld(input: WorldTickInput): WorldTickResult {
           hero.task = idleTask();
           break;
         }
-        if (!isUnderConstruction(state, t.targetCol, t.targetRow)) {
-          hero.task = idleTask();
-          break;
-        }
-        const work = stats.workSpeed * ASSIST_RATE * dt;
-        const progress = advanceBuild(state, t.targetCol, t.targetRow, work);
-        if (progress >= 1) {
+        if (isUnderConstruction(state, t.targetCol, t.targetRow)) {
+          const work = stats.workSpeed * ASSIST_RATE * dt;
+          if (advanceBuild(state, t.targetCol, t.targetRow, work) < 1) break;
           grantExp(hero, EXP_PER_BUILD);
-          hero.task = idleTask();
+        } else {
+          repairStructure(state, t.targetCol, t.targetRow, stats.workSpeed * REPAIR_RATE * dt);
         }
+        if (!isDamaged(state, t.targetCol, t.targetRow)) hero.task = idleTask();
         break;
       }
       case 'gather': {
@@ -224,7 +232,10 @@ export function commandGuard(
   return true;
 }
 
-/** Send a hero to assist the build site at (col,row). Returns false if unreachable. */
+/**
+ * Send a hero to build or repair at (col,row). Returns false if there is nothing to
+ * do or no way there.
+ */
 export function commandAssist(
   state: FortressState,
   terrain: readonly TerrainType[],
@@ -232,7 +243,7 @@ export function commandAssist(
   col: number,
   row: number
 ): boolean {
-  if (!isUnderConstruction(state, col, row)) return false;
+  if (!isUnderConstruction(state, col, row) && !isDamaged(state, col, row)) return false;
   const path = findPathAdjacent(state, terrain, hero.col, hero.row, col, row);
   if (!path) return false;
   hero.task = { kind: 'assistBuild', targetCol: col, targetRow: row, path, stepFrac: 0 };

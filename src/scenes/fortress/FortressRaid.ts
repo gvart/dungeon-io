@@ -337,7 +337,11 @@ export class FortressRaid {
   /** Show what happened in the fight; `big` numbers are for skills. */
   private showRaidEvents(raid: RaidState, events: readonly RaidEvent[], big = false): void {
     for (const event of events) {
-      if (event.type === 'structureBroken') {
+      if (event.type === 'arrowShot') {
+        const from = this.stage.heroSprites.get(event.heroId);
+        const to = this.raiderPos(raid, event.raiderId);
+        if (from && to) this.effects.arrow(from, to);
+      } else if (event.type === 'structureBroken') {
         this.host.onStructureBroken();
       } else if (event.type === 'structureHit') {
         const { cols } = this.stage.state;

@@ -6,9 +6,10 @@
  * seed, so a raid replays identically.
  *
  * The raid plays on the live fortress and the live heroes: a broken structure is
- * removed from the grid and stays broken, and heroes really walk around. Hit
- * points exist only here, so nothing about a raid needs to be saved — dropping
- * the `RaidState` ends the raid, and fallen heroes are simply up again.
+ * removed from the grid and stays broken, a damaged one stays damaged, and heroes
+ * really walk around. The hit points of heroes and raiders exist only here, so
+ * nothing about a raid needs to be saved — dropping the `RaidState` ends the raid,
+ * and fallen heroes are simply up again.
  *
  * - Raiders take the shortest way to the stronghold as if there were no
  *   structures, and break whatever structure stands in that way. A hero beside
@@ -20,13 +21,15 @@
  *   raider who has come close to it or is breaking a structure. Guards only go
  *   for raiders near their post, until a raider is at the stronghold. A hero told
  *   to move walks there first, and waits there instead of at the stronghold.
+ * - A guard whose post is beside a finished tower goes there and stays, and shoots
+ *   the nearest raider in range.
  * - The player's fortress skills (`castSkill`) act between two ticks.
  */
 
 import { ENEMIES, type EnemyDef, FIRST_RAID, RAID_RULES, type RaidGroup } from '../data/enemies';
 import { FORTRESS_SKILLS, type FortressSkillDef } from '../data/fortressSkills';
 import { getStructure, STRONGHOLD_ID } from '../data/structures';
-import { type FortressState, getCell, inBounds, indexOf, isCleared } from './grid';
+import { damageStructure, type FortressState, getCell, inBounds, indexOf, isCleared } from './grid';
 import { grantExp, type Hero, heroStats, idleTask } from './hero';
 import { findPath, findPathAdjacent, isWalkable } from './pathfind';
 import { mulberry32 } from './rng';
@@ -87,8 +90,6 @@ export interface RaidState {
   outcome: RaidOutcome | null;
   /** Cells to walk from each cell to the stronghold, structures ignored. */
   distance: number[];
-  /** Damage taken so far per structure cell. */
-  structureDamage: Map<number, number>;
   /** Raid-clock time at which a used fortress skill is ready again, by skill id. */
   skillReadyAtMs: Map<string, number>;
   rnd: () => number;
@@ -98,6 +99,7 @@ export type RaidEvent =
   | { type: 'heroHit'; heroId: string; damage: number }
   | { type: 'heroFell'; heroId: string }
   | { type: 'heroHealed'; heroId: string; amount: number }
+  | { type: 'arrowShot'; heroId: string; raiderId: string }
   | { type: 'raiderHit'; raiderId: string; damage: number; crit: boolean }
   | { type: 'raiderFell'; raiderId: string }
   | { type: 'structureHit'; cell: number; damage: number }
@@ -225,7 +227,6 @@ export function startRaid(
     occupiedMs: 0,
     outcome: null,
     distance,
-    structureDamage: new Map(),
     skillReadyAtMs: new Map(),
     rnd: mulberry32(seed),
   };
@@ -326,6 +327,40 @@ function nextCell(
   return null;
 }
 
+/**
+ * How far (cells) a guard at (col,row) shoots from a tower beside the post; 0
+ * without a finished one.
+ */
+export function arrowRangeAt(state: FortressState, col: number, row: number): number {
+  let range = 0;
+  for (let r = row - 1; r <= row + 1; r++) {
+    for (let c = col - 1; c <= col + 1; c++) {
+      const cell = getCell(state, c, r);
+      if (!cell || cell.build !== undefined) continue;
+      range = Math.max(range, getStructure(cell.structureId)?.arrowRange ?? 0);
+    }
+  }
+  return range;
+}
+
+/** How far a hero shoots from the post they guard; 0 for everybody else. */
+function postRange(state: FortressState, { task }: Hero): number {
+  if (task.kind !== 'guard' || task.targetCol === undefined || task.targetRow === undefined) {
+    return 0;
+  }
+  return arrowRangeAt(state, task.targetCol, task.targetRow);
+}
+
+/** The nearest standing raider within `range` cells of a hero. */
+function nearestInRange(raid: RaidState, hero: Hero, range: number): Raider | null {
+  let best: Raider | null = null;
+  for (const r of raid.raiders) {
+    if (r.hp <= 0 || cellsApart(r, hero) > range) continue;
+    if (!best || cellsApart(r, hero) < cellsApart(best, hero)) best = r;
+  }
+  return best;
+}
+
 function tickFighter(
   raid: RaidState,
   state: FortressState,
@@ -361,7 +396,17 @@ function tickFighter(
       return;
     }
     // Whoever stands beside a raider fights; the others look for one.
-    const next = foe ? null : nextCell(raid, state, terrain, fighter);
+    const range = postRange(state, hero);
+    const away = hero.col !== hero.task.targetCol || hero.row !== hero.task.targetRow;
+    if (range > 0 && !away) {
+      const target = nearestInRange(raid, hero, range);
+      if (target && fighter.cooldownMs === 0) {
+        events.push({ type: 'arrowShot', heroId: hero.id, raiderId: target.id });
+        strikeRaider(raid, fighter, target, events);
+      }
+      return;
+    }
+    const next = foe || range > 0 ? null : nextCell(raid, state, terrain, fighter);
     if (midStep && hero.task.path && (foe || next !== null)) {
       // A guard on the way to the post turns to fight at the next cell.
       fighter.step = { to: hero.task.path[1], frac: hero.task.stepFrac ?? 0 };
@@ -377,7 +422,6 @@ function tickFighter(
       return;
     }
     // Nobody left to fight here: a guard goes back to the post.
-    const away = hero.col !== hero.task.targetCol || hero.row !== hero.task.targetRow;
     if (hero.task.kind === 'guard' && away && !hero.task.path) rehydratePath(state, terrain, hero);
   }
   // Orders (move, walk to the post) are carried out by the ordinary world tick.
@@ -449,36 +493,14 @@ function tickRaider(
     if (raider.cooldownMs > 0) return;
     raider.breaking = true;
     raider.cooldownMs = def.attackIntervalMs;
-    hitStructure(raid, state, next, def.attack * (def.structureFactor ?? 1), events);
+    const damage = def.attack * (def.structureFactor ?? 1);
+    events.push({ type: 'structureHit', cell: next, damage });
+    if (damageStructure(state, next, damage)) events.push({ type: 'structureBroken', cell: next });
     return;
   }
   raider.breaking = false;
   raider.step = { to: next, frac: spare };
   if (spare === 0) walk(raider, raider, state.cols, stride);
-}
-
-/** What the structure on a cell withstands; a building site only its finished share. */
-function structureHp(state: FortressState, cell: number): number {
-  const structure = getCell(state, cell % state.cols, Math.floor(cell / state.cols));
-  if (!structure) return 0;
-  return (getStructure(structure.structureId)?.hp ?? Infinity) * (structure.build ?? 1);
-}
-
-function hitStructure(
-  raid: RaidState,
-  state: FortressState,
-  cell: number,
-  damage: number,
-  events: RaidEvent[]
-): void {
-  const total = (raid.structureDamage.get(cell) ?? 0) + damage;
-  raid.structureDamage.set(cell, total);
-  events.push({ type: 'structureHit', cell, damage });
-  if (total >= structureHp(state, cell)) {
-    state.cells[cell] = null;
-    raid.structureDamage.delete(cell);
-    events.push({ type: 'structureBroken', cell });
-  }
 }
 
 /** Raiders still to beat, those who have not appeared yet included. */
