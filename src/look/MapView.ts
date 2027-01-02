@@ -480,6 +480,13 @@ export class MapView {
     const heroLayers = [hiddenOutline, hidden('oursLight'), pawn, pawnOutline];
     const heroes = (kind: 'hero' | Work) =>
       new Crowd(this.scene, MODELS[kind], MOST_HEROES, heroLayers, 5.5, true);
+    // The "!" must be read at once, so nothing hides any of it.
+    const alarmLayers = [
+      this.material({ side: BackSide, outline: OUTLINE, flat: 'ink', hidden: true }),
+      this.material({ flat: 'theirs', hidden: true }),
+      solid,
+      outline,
+    ];
     this.crowds = {
       wall: fixed('wall'),
       gate: fixed('gate'),
@@ -497,7 +504,7 @@ export class MapView {
       woodcutter: heroes('woodcutter'),
       miner: heroes('miner'),
       builder: heroes('builder'),
-      alarm: new Crowd(this.scene, MODELS.alarm, MOST_HEROES, [solid, outline], 10),
+      alarm: new Crowd(this.scene, MODELS.alarm, MOST_HEROES, alarmLayers, 10),
       chosen: new Crowd(this.scene, MODELS.chosen, 4, [solid, outline], 1),
       banner: new Crowd(this.scene, MODELS.banner, MOST_HEROES, [solid, outline], 1),
     };
