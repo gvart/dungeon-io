@@ -52,7 +52,7 @@ export interface StructureDef {
   fillColor: number;
   /** Texture key for sprite art (drawn fallback used if absent). */
   texKey?: string;
-  /** Short one-line description for the build menu. */
+  /** What it is for, in the build menu: at most two lines there. */
   desc: string;
 }
 
@@ -113,7 +113,7 @@ export const STRUCTURES: Record<string, StructureDef> = {
     arrowRange: 5,
     fillColor: 0x4f6d9e,
     texKey: 'struct-tower',
-    desc: 'A hero on guard beside it shoots far. Requires level 2.',
+    desc: 'A hero on guard beside it shoots far.',
   },
   keep: {
     id: 'keep',
@@ -125,7 +125,7 @@ export const STRUCTURES: Record<string, StructureDef> = {
     heroPlaces: 1,
     fillColor: 0x9e7b4f,
     texKey: 'struct-stronghold',
-    desc: 'A fortified inner hall with room for one more hero. Requires level 3.',
+    desc: 'An inner hall with room for one more hero.',
   },
 };
 

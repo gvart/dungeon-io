@@ -9,6 +9,8 @@ export interface ChipConfig {
   title: string;
   sub: string;
   onTap: () => void;
+  /** A tap while disabled, say to tell why. */
+  onRefused?: () => void;
 }
 
 /**
@@ -27,10 +29,12 @@ export class Chip extends Phaser.GameObjects.Container {
   /** Armed once a press starts on this chip; survives a stray pointerout. */
   private armed = false;
   private readonly onTap: () => void;
+  private readonly onRefused?: () => void;
 
   constructor(scene: Phaser.Scene, cfg: ChipConfig) {
     super(scene, cfg.x, cfg.y);
     this.onTap = cfg.onTap;
+    this.onRefused = cfg.onRefused;
     this.chipW = Math.max(cfg.w, TOUCH_MIN);
     this.chipH = Math.max(cfg.h, TOUCH_MIN);
 
@@ -71,17 +75,18 @@ export class Chip extends Phaser.GameObjects.Container {
     scene.add.existing(this);
   }
 
-  /** Settle a release: fire onTap when armed, enabled, and released in the hit area. */
+  /** Settle a release in the hit area: fire onTap, or onRefused when disabled. */
   private resolveTap(p: Phaser.Input.Pointer): void {
     if (!this.armed) return;
     this.armed = false;
-    if (!this.enabled) return;
     // Test against the configured `chipW×chipH` hit area (not `getBounds()`,
     // which is the union of the small child texts — see Button.resolveTap).
     const m = this.getWorldTransformMatrix();
     const hw = (this.chipW / 2) * Math.abs(m.scaleX);
     const hh = (this.chipH / 2) * Math.abs(m.scaleY);
-    if (Math.abs(p.x - m.tx) <= hw && Math.abs(p.y - m.ty) <= hh) this.onTap();
+    if (Math.abs(p.x - m.tx) > hw || Math.abs(p.y - m.ty) > hh) return;
+    if (this.enabled) this.onTap();
+    else this.onRefused?.();
   }
 
   setSelected(active: boolean): this {
