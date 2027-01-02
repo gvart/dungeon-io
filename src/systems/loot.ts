@@ -130,7 +130,7 @@ export function takeCard(
     }
     const old = worn.get(f.hero.id);
     // Not `f.maxHp`: that is still the one from before a level won with this wave.
-    const was = heroStats(f.hero, old).hp;
+    const was = heroStats(f.hero, old, ranks).hp;
     const now = withFind(old, { gearId: card.gearId, rarity: card.rarity });
     worn.set(f.hero.id, now);
     const { hp, attack, critPct, moveSpeed } = heroStats(f.hero, now, ranks);
