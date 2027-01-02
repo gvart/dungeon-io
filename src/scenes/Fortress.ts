@@ -649,6 +649,8 @@ export class FortressScene extends BaseScene {
         syncHeroes: () => this.syncHeroes(),
         updateHud: () => this.updateHud(),
         heroPos: (hero) => this.heroRenderPos(hero),
+        heroFrame: (hero) => this.heroAppearance.frameFor(hero.id),
+        isPanelOpen: () => this.heroPanel.isOpen() || this.buildPanel.isOpen(),
       }
     );
   }
@@ -756,7 +758,7 @@ export class FortressScene extends BaseScene {
   private panelHeight(): number {
     if (this.buildPanel.isOpen()) return GAME_HEIGHT - PANEL_TOP;
     if (this.heroPanel.isOpen()) return GAME_HEIGHT - HERO_PANEL_TOP;
-    return 0;
+    return this.raid.barHeight();
   }
 
   private isPointerOverUI(p: Phaser.Input.Pointer): boolean {

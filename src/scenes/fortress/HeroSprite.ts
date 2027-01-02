@@ -47,6 +47,8 @@ export class HeroSprite extends Phaser.GameObjects.Container {
   private readonly morale: HealthBar;
   /** Warns that the hero is about to flee, or does. */
   private readonly warning: Phaser.GameObjects.Text;
+  /** Seen while a shield softens the blows on the hero. */
+  private readonly shield: Phaser.GameObjects.Graphics;
   private lastX = 0;
   private moving = false;
 
@@ -107,7 +109,10 @@ export class HeroSprite extends Phaser.GameObjects.Container {
       })
       .setOrigin(0.5)
       .setVisible(false);
-    this.add([this.morale, this.health, this.warning]);
+    this.shield = scene.add.graphics().setVisible(false);
+    this.shield.fillStyle(HEX.heroMorale, 0.25).fillCircle(0, 0, radius + 8);
+    this.shield.lineStyle(4, HEX.heroMorale, 1).strokeCircle(0, 0, radius + 8);
+    this.add([this.shield, this.morale, this.health, this.warning]);
 
     this.setDepth(15);
     scene.add.existing(this);
@@ -129,8 +134,9 @@ export class HeroSprite extends Phaser.GameObjects.Container {
   }
 
   /** Show how the hero is doing in a run. Who has fled is not on the map any more. */
-  setCondition(f: Fighter): void {
+  setCondition(f: Fighter, shielded: boolean): void {
     const fallen = f.hp <= 0;
+    this.shield.setVisible(shielded && !fallen);
     this.health.setVisible(!fallen).setShare(f.hp / f.maxHp);
     this.morale.setVisible(!fallen).setShare(f.morale / MORALE.max);
     this.warning.setVisible(isWavering(f) || (isStanding(f) && f.fleeing));

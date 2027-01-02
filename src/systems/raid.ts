@@ -29,11 +29,13 @@
  * - A hero who has lost all morale (`morale.ts`) runs for the edge of the map and is
  *   out of the run there. Raiders leave them alone. With no way to the edge they
  *   fight on.
- * - The player's fortress skills (`castSkill`) act between two ticks.
+ * - The player's fortress skills (`castSkill`) and the skills of the heroes
+ *   (`heroSkills.ts`) act between two ticks.
  */
 
 import { ENEMIES, type EnemyDef, FIRST_RAID, RAID_RULES, type RaidGroup } from '../data/enemies';
 import { FORTRESS_SKILLS, type FortressSkillDef } from '../data/fortressSkills';
+import { HERO_SKILLS } from '../data/heroSkills';
 import { MORALE } from '../data/morale';
 import { getStructure, STRONGHOLD_ID } from '../data/structures';
 import { damageStructure, type FortressState, getCell, inBounds, indexOf } from './grid';
@@ -82,6 +84,10 @@ export interface Fighter extends Morale {
   cooldownMs: number;
   /** Whether the player sent the hero somewhere, which keeps them from gathering. */
   placed: boolean;
+  /** Whether the skill of the hero was used in this wave. */
+  skillUsed: boolean;
+  /** Raid-clock time until which the hero shields everybody close by. */
+  shieldUntilMs: number;
 }
 
 /** `withdrawn`: the raiders gave up; the fortress holds, but there is no reward. */
@@ -114,6 +120,7 @@ export type RaidEvent =
   /** Took heart again from Rally. */
   | { type: 'heroCheered'; heroId: string }
   | { type: 'heroHealed'; heroId: string; amount: number }
+  | { type: 'shieldRaised'; heroId: string }
   | { type: 'arrowShot'; heroId: string; raiderId: string }
   | { type: 'struckOver'; heroId: string; raiderId: string }
   | { type: 'raiderHit'; raiderId: string; damage: number; crit: boolean }
@@ -260,6 +267,8 @@ export function startRaid(
       step: null,
       cooldownMs: 0,
       placed: false,
+      skillUsed: false,
+      shieldUntilMs: 0,
     };
   });
   const raid: RaidState = {
@@ -302,9 +311,28 @@ function enterGroups(raid: RaidState, state: FortressState): void {
   }
 }
 
+interface Cell {
+  col: number;
+  row: number;
+}
+
+/** Whether neither the columns nor the rows of two cells are more than `range` apart. */
+export function isWithin(a: Cell, b: Cell, range: number): boolean {
+  return Math.abs(a.col - b.col) <= range && Math.abs(a.row - b.row) <= range;
+}
+
 /** Whether two cells touch, diagonals included (or are the same). */
-function isBeside(a: { col: number; row: number }, b: { col: number; row: number }): boolean {
-  return Math.abs(a.col - b.col) <= 1 && Math.abs(a.row - b.row) <= 1;
+function isBeside(a: Cell, b: Cell): boolean {
+  return isWithin(a, b, 1);
+}
+
+const SHIELD = HERO_SKILLS.vit.effect;
+
+/** Whether a hero in the fight holds a shield over this one. Two do not add up. */
+export function isShielded(raid: RaidState, { hero }: Fighter): boolean {
+  return raid.fighters.some(
+    (f) => inFight(f) && f.shieldUntilMs > raid.clockMs && isWithin(f.hero, hero, SHIELD.range)
+  );
 }
 
 function cellsApart(a: { col: number; row: number }, b: { col: number; row: number }): number {
@@ -567,14 +595,14 @@ function strikeRaider(raid: RaidState, by: Fighter, foe: Raider, events: RaidEve
   hurtRaider(foe, by.attack * (crit ? RAID_RULES.critMultiplier : 1), crit, events);
 }
 
-function hurtRaider(foe: Raider, damage: number, crit: boolean, events: RaidEvent[]): void {
+export function hurtRaider(foe: Raider, damage: number, crit: boolean, events: RaidEvent[]): void {
   foe.hp -= damage;
   events.push({ type: 'raiderHit', raiderId: foe.id, damage, crit });
   if (foe.hp <= 0) events.push({ type: 'raiderFell', raiderId: foe.id });
 }
 
 /** The raiders felled in `events` give everybody in the fight new heart. */
-function cheerForFallen(raid: RaidState, events: readonly RaidEvent[]): void {
+export function cheerForFallen(raid: RaidState, events: readonly RaidEvent[]): void {
   const felled = events.filter((e) => e.type === 'raiderFell').length;
   if (felled === 0) return;
   for (const f of raid.fighters) if (inFight(f)) addMorale(f, felled * MORALE.raiderFell);
@@ -684,9 +712,11 @@ function tickRaider(
   if (foe) {
     if (raider.cooldownMs > 0) return;
     raider.cooldownMs = def.attackIntervalMs;
-    foe.hp = Math.max(0, foe.hp - def.attack);
-    events.push({ type: 'heroHit', heroId: foe.hero.id, damage: def.attack });
-    shakenByBlow(foe, def.attack);
+    // Half a blow also shakes half as much.
+    const damage = def.attack * (isShielded(raid, foe) ? SHIELD.damage : 1);
+    foe.hp = Math.max(0, foe.hp - damage);
+    events.push({ type: 'heroHit', heroId: foe.hero.id, damage });
+    shakenByBlow(foe, damage);
     if (foe.hp <= 0) {
       foe.step = null;
       events.push({ type: 'heroFell', heroId: foe.hero.id });

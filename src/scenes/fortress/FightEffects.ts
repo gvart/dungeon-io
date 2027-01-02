@@ -107,6 +107,14 @@ export class FightEffects {
     });
   }
 
+  /** The cells around a hero that a skill reaches light up for a moment. */
+  reach(center: Point, half: number, color: number): void {
+    const area = this.drawing(center);
+    area.fillStyle(color, 0.2).fillRect(-half, -half, 2 * half, 2 * half);
+    area.lineStyle(4, color, 0.9).strokeRect(-half, -half, 2 * half, 2 * half);
+    this.fade(area, 700);
+  }
+
   /** A ring of fresh courage around each hero. */
   rally(heroes: readonly Point[]): void {
     for (const hero of heroes) {

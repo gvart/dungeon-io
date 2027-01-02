@@ -14,6 +14,7 @@ import {
   canStartRaid,
   castSkill,
   type Fighter,
+  isShielded,
   occupationLeftMs,
   raidersLeft,
   type RaidEvent,
@@ -37,15 +38,17 @@ import {
 } from '../../systems/waves';
 import { clearRun, loadRun, saveRun } from '../../systems/runSave';
 import { loadMeta, payForRun, type Ranks } from '../../systems/meta';
+import { heroSkill, skillLock, skillReach, useHeroSkill } from '../../systems/heroSkills';
 import { heroPlaces } from '../../systems/housing';
 import { randomSeed } from '../../systems/rng';
 import type { TerrainType } from '../../systems/terrain';
 import { findName, type Worn } from '../../systems/worn';
 import { type Button, makeButton } from '../../ui/Button';
+import { HeroSkillBar } from '../../ui/HeroSkillBar';
 import { LootPrompt, type LootCardText } from '../../ui/LootPrompt';
 import { SkillBar } from '../../ui/SkillBar';
 import { playFight, playSound } from '../../ui/sounds';
-import { COLORS, FONT, FONT_FAMILY } from '../../ui/theme';
+import { COLORS, FONT, FONT_FAMILY, HEX } from '../../ui/theme';
 import { CELL, cellCenter, PAWN_RADIUS, type Point, stepPos } from './cells';
 import { FightEffects } from './FightEffects';
 import type { HeroSprite } from './HeroSprite';
@@ -140,6 +143,10 @@ export interface RaidHost {
   updateHud(): void;
   /** Where a hero is drawn. */
   heroPos(hero: Hero): Point;
+  /** The tile of a hero in the sheet of characters. */
+  heroFrame(hero: Hero): number;
+  /** Whether a panel lies where the skills of the heroes are. */
+  isPanelOpen(): boolean;
 }
 
 /**
@@ -158,6 +165,7 @@ export class FortressRaid {
   private readonly raiderSprites = new Map<string, RaiderSprite>();
   private readonly effects: FightEffects;
   private readonly skillBar: SkillBar;
+  private readonly heroBar: HeroSkillBar;
   private readonly hint: Phaser.GameObjects.Text;
   private readonly alert: Phaser.GameObjects.Text;
   private readonly nextWave: Button;
@@ -184,6 +192,7 @@ export class FortressRaid {
     const { scene, uiLayer } = stage;
     this.effects = new FightEffects(scene, stage.mapLayer);
     this.skillBar = new SkillBar(scene, (id) => this.useSkill(id));
+    this.heroBar = new HeroSkillBar(scene, (heroId) => this.useHeroSkill(heroId));
     const overMap = { stroke: COLORS.bg, strokeThickness: 6, align: 'center' };
     this.hint = scene.add
       .text(GAME_WIDTH / 2, GAME_HEIGHT - 32, '', {
@@ -220,6 +229,7 @@ export class FortressRaid {
     this.buildX = stage.footer.build.x;
     uiLayer.add([
       this.skillBar.root,
+      this.heroBar.root,
       this.nextWave,
       this.giveUp,
       this.speed.root,
@@ -250,7 +260,12 @@ export class FortressRaid {
       this.giveUp.visible &&
       Math.abs(p.x - GIVE_UP.x) <= GIVE_UP.width / 2 &&
       Math.abs(p.y - GIVE_UP.y) <= GIVE_UP.height / 2;
-    return this.isChoosing() || overGiveUp || this.speed.contains(p);
+    return (
+      this.isChoosing() ||
+      overGiveUp ||
+      this.speed.contains(p) ||
+      p.y >= GAME_HEIGHT - this.barHeight()
+    );
   }
 
   /** Whether a raid could begin now. */
@@ -273,6 +288,11 @@ export class FortressRaid {
     const raid = this.run?.raid;
     if (raid && !raid.outcome) settleHeroes(raid, this.stage.state, this.stage.terrain);
     if (this.run) clearRun();
+  }
+
+  /** How much of the bottom of the screen the skills cover. */
+  barHeight(): number {
+    return this.heroBar.root.visible ? GAME_HEIGHT - this.heroBar.top : 0;
   }
 
   /** How far a unit is drawn from its true place. */
@@ -569,6 +589,35 @@ export class FortressRaid {
     this.host.updateHud();
   }
 
+  /** A tap on the button of a hero. */
+  private useHeroSkill(heroId: string): void {
+    const raid = this.run?.raid;
+    const fighter = raid?.fighters.find((f) => f.hero.id === heroId);
+    const events = raid && useHeroSkill(raid, heroId);
+    if (!raid || !fighter || !events) return;
+    const { effect } = heroSkill(fighter.hero);
+    const at = this.host.heroPos(fighter.hero);
+    this.effects.reach(
+      at,
+      (effect.range + 0.5) * CELL,
+      effect.kind === 'strike' ? HEX.gold : effect.kind === 'mend' ? HEX.heroHealth : HEX.heroMorale
+    );
+    if (effect.kind === 'strike') {
+      for (const e of events) {
+        const to = e.type === 'raiderHit' && this.raiderPos(raid, e.raiderId);
+        if (to) this.effects.thrust(at, to);
+      }
+    } else {
+      playSound(this.stage.scene, 'rally');
+      const reached = new Set(events.flatMap((e) => ('heroId' in e ? [e.heroId] : [])));
+      this.effects.rally([...reached].flatMap((id) => this.stage.heroSprites.get(id) ?? []));
+    }
+    playFight(this.stage.scene, events);
+    this.showRaidEvents(raid, events, true);
+    this.syncRaid(raid);
+    this.host.updateHud();
+  }
+
   private strongholdPos(): Point {
     const hold = this.stage.state.cells.findIndex((c) => c?.structureId === STRONGHOLD_ID);
     return cellCenter(hold % this.stage.state.cols, Math.floor(hold / this.stage.state.cols));
@@ -630,7 +679,9 @@ export class FortressRaid {
     this.drawApart(at);
 
     this.host.syncHeroes();
-    for (const f of raid.fighters) heroSprites.get(f.hero.id)?.setCondition(f);
+    for (const f of raid.fighters) {
+      heroSprites.get(f.hero.id)?.setCondition(f, this.isFighting() && isShielded(raid, f));
+    }
     for (const raider of raid.raiders) {
       let sprite = this.raiderSprites.get(raider.id);
       const pos = at.get(raider.id);
@@ -684,8 +735,18 @@ export class FortressRaid {
     this.giveUp.setVisible(!!run);
     this.skillBar.setVisible(fighting);
     this.speed.setFighting(fighting);
+    this.heroBar.setVisible(fighting && !this.host.isPanelOpen());
     if (run && fighting) {
       const { raid } = run;
+      this.heroBar.sync(
+        raid.fighters.map((f) => ({
+          id: f.hero.id,
+          frame: this.host.heroFrame(f.hero),
+          skill: heroSkill(f.hero).name,
+          reach: skillReach(raid, f),
+          lock: skillLock(f),
+        }))
+      );
       for (const id of FORTRESS_SKILL_IDS) this.skillBar.setCooldown(id, skillCooldownMs(raid, id));
       this.hint.setText(raid.clockMs < this.refusal.untilMs ? this.refusal.text : '');
       return;

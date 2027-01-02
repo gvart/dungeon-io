@@ -5,7 +5,7 @@ import Phaser from 'phaser';
 import { GAME_HEIGHT, GAME_WIDTH } from '../src/dimensions';
 import { FortressScene } from '../src/scenes/Fortress';
 import { createInitialFortress, type FortressState, indexOf } from '../src/systems/grid';
-import type { HeroWorld } from '../src/systems/heroSave';
+import { type HeroWorld, loadOrCreateHeroWorld, saveHeroes } from '../src/systems/heroSave';
 import { buyRank, loadMeta, payForRun } from '../src/systems/meta';
 import { isWalkable } from '../src/systems/pathfind';
 import type { RaidState } from '../src/systems/raid';
@@ -28,6 +28,14 @@ interface Loot {
     subText: { text: string };
     emit(event: string): void;
   }>;
+}
+
+type Container = Phaser.GameObjects.Container;
+
+interface HeroButton {
+  button: Button;
+  name: Phaser.GameObjects.Text;
+  reach: Phaser.GameObjects.Text;
 }
 
 interface Internals {
@@ -894,6 +902,86 @@ describe('raid in the Fortress scene', () => {
     play(scene, 1000);
     expect(label()).toBe('Volley 19');
   }, 20000);
+
+  it.each([
+    [3, 1],
+    [6, 1],
+    [8, 2],
+  ])(
+    'gives each of %i heroes a button, in %i rows, clear of the rest',
+    async (count, rows) => {
+      const world = loadOrCreateHeroWorld(SEED);
+      const [first] = world.heroes;
+      const ids = Array.from({ length: count }, (_, i) => `h${i}`);
+      world.heroes = ids.map((id) => ({
+        ...first,
+        id,
+        attributes: { str: 9, agi: 1, int: 1, vit: 9 },
+        task: { kind: 'idle' },
+      }));
+      saveHeroes(world);
+      const scene = await boot(true);
+      const raw = game.scene.getScene('Fortress') as unknown as {
+        raid: { heroBar: { root: Container; top: number; buttons: Map<string, HeroButton> } };
+        selectHero(hero: unknown): void;
+        deselectHero(): void;
+      };
+      const { heroBar } = raw.raid;
+      expect(heroBar.root.visible).toBe(false);
+      scene.beginRaid();
+      expect(heroBar.root.visible).toBe(true);
+      const buttons = ids.map((id) => heroBar.buttons.get(id)!);
+      expect(new Set(buttons.map(({ button }) => button.y)).size).toBe(rows);
+
+      const boxes = buttons.map(({ button: { x, y, width, height } }) => {
+        expect(Math.min(width, height)).toBeGreaterThanOrEqual(88); // 44 px on a phone 360 wide
+        return { left: x - width / 2, right: x + width / 2, top: y - height / 2, y, height };
+      });
+      const lowest = scene.skillBar.buttons.get('volley')!;
+      boxes.forEach((box, i) => {
+        expect(box.left).toBeGreaterThanOrEqual(0);
+        expect(box.right).toBeLessThanOrEqual(GAME_WIDTH);
+        expect(box.top).toBeGreaterThan(GAME_HEIGHT / 2 + 64); // the middle of the map stays free
+        expect(box.top + box.height).toBeLessThan(lowest.y - lowest.height / 2);
+        for (const other of boxes.slice(i + 1)) {
+          if (other.y === box.y) expect(other.left).toBeGreaterThan(box.right);
+          else expect(other.top).toBeGreaterThan(box.top + box.height);
+        }
+        expect(scene.overUi({ x: box.left + 2, y: box.top + 2 })).toBe(true);
+      });
+      expect(scene.overUi({ x: GAME_WIDTH / 2, y: heroBar.top - 10 })).toBe(false);
+
+      // Nobody in reach yet: dim, and a tap does nothing.
+      expect(buttons.map(({ name, reach }) => [name.text, reach.text])).toEqual(
+        ids.map(() => ['Cleave', '0'])
+      );
+      tap(buttons[0].button);
+      expect(scene.raid!.fighters[0].skillUsed).toBe(false);
+      // Each button is for its own hero.
+      for (const [i, { button, name, reach }] of buttons.entries()) {
+        const { hero } = scene.raid!.fighters[i];
+        const [raider] = scene.raid!.raiders;
+        Object.assign(raider, { hp: 1e6, maxHp: 1e6, col: hero.col, row: hero.row });
+        (raw.raid as unknown as { updateHud(): void }).updateHud();
+        expect(Number(reach.text)).toBeGreaterThan(0);
+        tap(button);
+        expect(scene.raid!.fighters.map((f) => f.skillUsed)).toEqual(ids.map((_, j) => j <= i));
+        expect([name.text, reach.text]).toEqual(['Used', '']);
+        expect(raider.hp).toBeLessThan(1e6);
+      }
+
+      // The hero panel takes their place while it is open.
+      raw.selectHero(scene.heroWorld.heroes[0]);
+      play(scene, 100);
+      expect(heroBar.root.visible).toBe(false);
+      raw.deselectHero();
+      play(scene, 100);
+      expect(heroBar.root.visible).toBe(true);
+      winWave(scene);
+      expect(heroBar.root.visible).toBe(false);
+    },
+    20000
+  );
 
   it('does not take a thumb on a button for half of a pinch', async () => {
     const scene = await boot(true);
