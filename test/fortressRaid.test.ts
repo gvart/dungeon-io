@@ -355,7 +355,7 @@ describe('raid in the Fortress scene', () => {
     expect([usable(), sendAway()]).toEqual([[], [false, 'not in a run']]);
     select(friend);
     expect([usable(), sendAway()]).toEqual([all, [false, 'not in a run']]);
-    expect(heroPanel.taskText.text).toContain('Task');
+    expect(heroPanel.taskText.text).toBe('Waiting for orders');
   }, 20000);
 
   it('pays for calling the next wave early', async () => {
