@@ -670,3 +670,27 @@ describe('striking over a wall', () => {
     expect(own.task.kind).toBe('idle');
   });
 });
+
+it('saves a hero sent into a group late in a fight, whose friends stand just out of range', () => {
+  // Played by hand once: map 73546312, where up to 170 of 200 such fights were lost.
+  const lost = Array.from({ length: 60 }, (_, seed) => {
+    const state = createInitialFortress(73546312);
+    const terrain = generateTerrain(state.seed, state.cols, state.rows);
+    state.cells[indexOf(state, 8, 12)] = { structureId: 'stronghold' };
+    const heroes = [
+      makePlayerHero('a', 'a', { str: 8, agi: 6, int: 7, vit: 8 }, 8, 13),
+      makePlayerHero('b', 'b', { str: 6, agi: 7, int: 7, vit: 9 }, 8, 11),
+      makePlayerHero('c', 'c', { str: 5, agi: 6, int: 9, vit: 7 }, 7, 12),
+    ];
+    heroes[0].level = 2;
+    const raid = startRaid(state, terrain, heroes, seed)!;
+    while (!raid.outcome) {
+      tickRaid(raid, state, terrain, TICK);
+      if (raid.clockMs === 14_000) castSkill(raid, state, 'volley');
+      if (raid.clockMs === 25_000) castSkill(raid, state, 'rally');
+      if (raid.clockMs === 20_000) commandGuard(state, terrain, heroes[2], 6, 6);
+    }
+    return raid.outcome !== 'won';
+  }).filter(Boolean).length;
+  expect(lost).toBeLessThan(6);
+}, 60_000);
