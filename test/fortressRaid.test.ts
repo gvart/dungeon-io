@@ -587,11 +587,13 @@ describe('raid in the Fortress scene', () => {
   }, 20000);
 
   it('plays the same fight in half the time at double speed, and breaks as always', async () => {
-    vi.spyOn(Math, 'random').mockReturnValue(0.37); // the seed of the run
     const fight = async (fast: boolean) => {
       const scene = await boot(true);
       expect(scene.speed.visible).toBe(false);
+      // Only now, as Phaser names the texture of each text by chance.
+      const random = vi.spyOn(Math, 'random').mockReturnValue(0.37); // the seed of the run
       scene.beginRaid();
+      random.mockRestore();
       expect(scene.speed.visible).toBe(true);
       if (fast) tap(scene.speed);
       expect(labelOf(scene.speed)).toBe(fast ? '2x' : '1x');
