@@ -99,8 +99,9 @@ const BUILDER: Box[] = [
 
 /** Floats beside a hero who is about to run away. */
 const ALARM: Box[] = [
-  box([0, 0, 0], [0.16, 0.14, 0.16], '#theirs', '#theirsLight'),
-  box([0, 0.24, 0], [0.18, 0.5, 0.16], '#theirs', '#theirsLight'),
+  box([0, 0, 0], [0.2, 0.17, 0.1], '#theirs', '#theirsLight'),
+  box([0, 0.36, 0], [0.16, 0.2, 0.1], '#theirs', '#theirsLight'),
+  box([0, 0.56, 0], [0.24, 0.34, 0.1], '#theirs', '#theirsLight'),
 ];
 
 /** A golden frame around the feet of the chosen hero, wide enough to show on every side. */
