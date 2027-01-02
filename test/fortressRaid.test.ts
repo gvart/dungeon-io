@@ -15,7 +15,7 @@ import { ResultsScene } from '../src/scenes/Results';
 import { loadBestRun } from '../src/systems/bestRun';
 import { FIRST_LINES } from '../src/data/firstLines';
 import { loadRun, RUN_SAVE_KEY } from '../src/systems/runSave';
-import type { RunState } from '../src/systems/waves';
+import { isBreak, type RunState } from '../src/systems/waves';
 
 /** Boots the real FortressScene and plays raids through its update loop. */
 
@@ -27,6 +27,7 @@ interface Internals {
   run: RunState | null;
   nextWave: Button;
   giveUp: Button;
+  speed: Button;
   overUi(p: { x: number; y: number }): boolean;
   arrivalOpen(): boolean;
   tapCell(col: number, row: number): void;
@@ -55,6 +56,7 @@ interface Parts {
     run: RunState | null;
     nextWave: Button;
     giveUp: Button;
+    speed: { root: Button };
     hint: Phaser.GameObjects.Text;
     alert: Phaser.GameObjects.Text;
     following: boolean;
@@ -95,6 +97,7 @@ function flatten(scene: Omit<Internals, 'raid' | 'run'> & Parts): Internals {
     },
     nextWave: part.nextWave,
     giveUp: part.giveUp,
+    speed: part.speed.root,
     overUi: (p) => scene.isPointerOverUI(p),
     arrivalOpen: () => scene.arrivalPrompt.isOpen(),
     tapCell: (col, row) => {
@@ -222,6 +225,7 @@ function play(scene: Internals, ms: number, done: () => boolean = () => false): 
 beforeEach(() => vi.stubGlobal('localStorage', memoryStorage()));
 afterEach(() => {
   game.destroy(true);
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -580,6 +584,71 @@ describe('raid in the Fortress scene', () => {
     again.state.level = 2;
     play(again, 200);
     expect(again.guide.text).toBe('');
+  }, 20000);
+
+  it('plays the same fight in half the time at double speed, and breaks as always', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.37); // the seed of the run
+    const fight = async (fast: boolean) => {
+      const scene = await boot(true);
+      expect(scene.speed.visible).toBe(false);
+      scene.beginRaid();
+      expect(scene.speed.visible).toBe(true);
+      if (fast) tap(scene.speed);
+      expect(labelOf(scene.speed)).toBe(fast ? '2x' : '1x');
+      let frames = 0;
+      // 20 pictures a second, the least a phone should show
+      for (; !isBreak(scene.run!) && !scene.run!.over && frames < 10_000; frames++)
+        scene.update(0, 50);
+      const { run, raid, state, heroWorld } = scene;
+      const end = {
+        seed: run!.seed,
+        clockMs: run!.clockMs,
+        outcome: raid!.outcome,
+        fighters: raid!.fighters.map(({ hp, morale, fled }) => ({ hp, morale, fled })),
+        raiders: raid!.raiders.map(({ id, hp, col, row }) => ({ id, hp, col, row })),
+        heroes: heroWorld.heroes.map(({ col, row, exp }) => ({ col, row, exp })),
+        cells: [...state.cells],
+      };
+      expect(scene.speed.visible).toBe(false);
+      const left = run!.breakLeftMs;
+      play(scene, 2000);
+      expect(run!.breakLeftMs).toBe(left - 2000);
+      game.destroy(true);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return { frames, end };
+    };
+    const slow = await fight(false);
+    localStorage.clear();
+    const fast = await fight(true);
+    expect(fast.end).toEqual(slow.end);
+    expect(slow.end.outcome).not.toBeNull();
+    expect(Math.abs(fast.frames - slow.frames / 2)).toBeLessThanOrEqual(1);
+    await boot(true); // for the clean-up
+  }, 20000);
+
+  it('keeps double speed for the next wave and the next visit', async () => {
+    const scene = await boot(true);
+    scene.beginRaid();
+    tap(scene.speed);
+    const { x, y } = scene.speed;
+    expect(scene.overUi({ x, y })).toBe(true);
+    winWave(scene);
+    expect(scene.overUi({ x, y })).toBe(false);
+    play(scene, 20_000);
+    const { raid } = scene;
+    scene.update(0, 100);
+    expect(raid!.clockMs).toBe(200);
+    game.destroy(true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    localStorage.removeItem(RUN_SAVE_KEY);
+    const again = await bootPage();
+    again.beginRaid();
+    expect(labelOf(again.speed)).toBe('2x');
+    tap(again.speed);
+    expect(labelOf(again.speed)).toBe('1x');
+    again.update(0, 100);
+    expect(again.raid!.clockMs).toBe(100);
   }, 20000);
 
   it('gives up in a fight only on a second, later tap', async () => {
