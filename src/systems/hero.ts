@@ -102,18 +102,26 @@ export function makePlayerHero(id: string, name: string, attr: Attributes, col =
   };
 }
 
-/** Stat mods of what a hero wears for now in place of their own gear, by slot. */
-export type Worn = Partial<Record<GearSlot, Partial<DerivedStats>>>;
+/** What a hero wears for now in place of their own gear, by slot. */
+export type Worn = Partial<Record<GearSlot, { name: string; mods: Partial<DerivedStats> }>>;
 
 /** Flat stat bonus a hero gets from equipped gear and slotted passive skills. */
 function gearAndSkillBonus(hero: Hero, worn: Worn): Partial<DerivedStats> {
   const mods: Array<Partial<DerivedStats> | undefined> = [];
   for (const slot of GEAR_SLOTS) {
     const id = hero.equipment[slot];
-    mods.push(worn[slot] ?? (id ? getGear(id)?.mods : undefined));
+    mods.push(worn[slot]?.mods ?? (id ? getGear(id)?.mods : undefined));
   }
   for (const id of hero.skills) mods.push(getSkill(id)?.mods);
   return sumStatMods(mods);
+}
+
+/** Names of everything a hero wears, in slot order. */
+export function gearNames(hero: Hero, worn: Worn = {}): string[] {
+  return GEAR_SLOTS.flatMap((slot) => {
+    const id = hero.equipment[slot];
+    return worn[slot]?.name ?? (id ? (getGear(id)?.name ?? []) : []);
+  });
 }
 
 /** Derived stats for a hero: attributes + level + gear/skills, scaled by stars. */

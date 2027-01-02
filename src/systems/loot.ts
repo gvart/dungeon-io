@@ -8,7 +8,7 @@
 
 import type { DerivedStats } from '../data/attributes';
 import { RAID_RULES } from '../data/enemies';
-import { type GearSlot, getGear } from '../data/gear';
+import { getGear } from '../data/gear';
 import { LOOT, type RarityId } from '../data/loot';
 import type { FortressState } from './grid';
 import { type Hero, heroStats, type Worn } from './hero';
@@ -41,8 +41,10 @@ function power(hero: Hero, worn?: Worn): number {
   return hp * attack * (1 + (Math.min(critPct, 100) / 100) * (RAID_RULES.critMultiplier - 1));
 }
 
-function withFind(worn: Worn | undefined, slot: GearSlot, mods: Partial<DerivedStats>): Worn {
-  return { ...worn, [slot]: mods };
+/** A hero's gear with a find in the place of what it replaces. */
+function withFind(worn: Worn | undefined, gearId: string, rarity: RarityId): Worn {
+  const { name, slot } = getGear(gearId)!;
+  return { ...worn, [slot]: { name: `${name}, ${rarity}`, mods: lootMods(gearId, rarity) } };
 }
 
 /** The standing hero who gains most from a find, or null if it is no better for anyone. */
@@ -53,12 +55,11 @@ function bestWearer(
   rarity: RarityId
 ): string | null {
   const gear = getGear(gearId)!;
-  const mods = lootMods(gearId, rarity);
   let best: { id: string; gain: number } | null = null;
   for (const f of fighters) {
     if (!isStanding(f) || f.hero.level < (gear.requiredLevel ?? 1)) continue;
     const own = worn.get(f.hero.id);
-    const gain = power(f.hero, withFind(own, gear.slot, mods)) - power(f.hero, own);
+    const gain = power(f.hero, withFind(own, gearId, rarity)) - power(f.hero, own);
     if (gain > 0 && (!best || gain > best.gain)) best = { id: f.hero.id, gain };
   }
   return best?.id ?? null;
@@ -104,6 +105,19 @@ export function drawCards(
   return cards;
 }
 
+/** How a find would change a hero's stats, compared with what they wear now. */
+export function findChange(
+  hero: Hero,
+  worn: Worn | undefined,
+  gearId: string,
+  rarity: RarityId
+): DerivedStats {
+  const was = heroStats(hero, worn);
+  const change = heroStats(hero, withFind(worn, gearId, rarity));
+  for (const stat of Object.keys(change) as Array<keyof DerivedStats>) change[stat] -= was[stat];
+  return change;
+}
+
 /** Do what a card says. Changes the fighters, what is worn, or the resources. */
 export function takeCard(
   card: LootCard,
@@ -124,8 +138,7 @@ export function takeCard(
       f.hp = f.maxHp * LOOT.secondWind.health;
       return;
     }
-    const mods = lootMods(card.gearId, card.rarity);
-    const now = withFind(worn.get(f.hero.id), getGear(card.gearId)!.slot, mods);
+    const now = withFind(worn.get(f.hero.id), card.gearId, card.rarity);
     worn.set(f.hero.id, now);
     const { hp, attack, critPct, moveSpeed } = heroStats(f.hero, now);
     // New armor helps at once, instead of showing a hero as hurt.

@@ -3,7 +3,7 @@ import { BOTTOM_SHIFT } from '../dimensions';
 import { COLORS, FONT, FONT_FAMILY, HEX } from './theme';
 import { Chip } from './Chip';
 import { makeButton, type Button } from './Button';
-import { canPromote, type Hero, heroStats } from '../systems/hero';
+import { canPromote, gearNames, type Hero, heroStats, type Worn } from '../systems/hero';
 
 /** A command the player can arm from the hero panel, then aim with a map tap. */
 export type HeroCommand = 'move' | 'guard' | 'assist' | 'gather';
@@ -20,6 +20,8 @@ export interface HeroPanelConfig {
 export interface HeroDuty {
   /** Why the hero takes no orders at all, or null. */
   noOrders: string | null;
+  /** What the hero has from cards, in place of their own gear. */
+  worn?: Worn;
   /** Whether heroes work now; during a fight they are only moved and posted. */
   canWork: boolean;
   /** Why the hero cannot be sent away, or null. */
@@ -55,6 +57,7 @@ export class HeroPanel {
   readonly root: Phaser.GameObjects.Container;
   private readonly nameText: Phaser.GameObjects.Text;
   private readonly statsText: Phaser.GameObjects.Text;
+  private readonly gearText: Phaser.GameObjects.Text;
   private readonly taskText: Phaser.GameObjects.Text;
   private readonly commandChips = new Map<HeroCommand, Chip>();
   private readonly promoteChip: Chip;
@@ -92,6 +95,13 @@ export class HeroPanel {
         lineSpacing: 4,
       })
       .setOrigin(0, 0);
+    this.gearText = scene.add
+      .text(PANEL_X + 24, HERO_PANEL_TOP + 108, '', {
+        fontFamily: FONT_FAMILY,
+        fontSize: '15px',
+        color: COLORS.gold,
+      })
+      .setOrigin(0, 0);
     this.taskText = scene.add
       .text(PANEL_X + 24, HERO_PANEL_TOP + 132, '', {
         fontFamily: FONT_FAMILY,
@@ -99,7 +109,7 @@ export class HeroPanel {
         color: COLORS.muted,
       })
       .setOrigin(0, 0);
-    this.root.add([this.nameText, this.statsText, this.taskText]);
+    this.root.add([this.nameText, this.statsText, this.gearText, this.taskText]);
 
     // Command chips in a 4-column row.
     const cols = 4;
@@ -215,11 +225,12 @@ export class HeroPanel {
     const h = this.hero;
     const stars = h.stars > 0 ? '  ' + '★'.repeat(h.stars) : '';
     this.nameText.setText(`${h.name}    Lv ${h.level}${stars}`);
-    const s = heroStats(h);
+    const s = heroStats(h, this.duty.worn);
     this.statsText.setText(
       `HP ${Math.round(s.hp)}    ATK ${Math.round(s.attack)}    Crit ${Math.round(s.critPct)}%\n` +
         `Move ${s.moveSpeed.toFixed(2)}    Work ${s.workSpeed.toFixed(2)}    EXP ${Math.round(h.exp)}`
     );
+    this.gearText.setText(gearNames(h, this.duty.worn).join('   ') || 'No gear');
     this.taskText.setText(this.duty.noOrders ?? `Task: ${h.task.kind}`);
     this.promoteChip.setEnabled(canPromote(h)).setSub(canPromote(h) ? 'ready' : `Lv ${h.level}`);
     this.refreshArmed();

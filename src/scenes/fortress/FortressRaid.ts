@@ -1,11 +1,15 @@
 import Phaser from 'phaser';
 import { GAME_HEIGHT, GAME_WIDTH } from '../../dimensions';
 import { RAID_RULES } from '../../data/enemies';
+import type { DerivedStats } from '../../data/attributes';
+import { getGear } from '../../data/gear';
+import { LOOT } from '../../data/loot';
 import { WAVES } from '../../data/waves';
 import { FORTRESS_SKILL_IDS, FORTRESS_SKILLS } from '../../data/fortressSkills';
 import { STRONGHOLD_ID } from '../../data/structures';
 import type { FortressState } from '../../systems/grid';
-import type { Hero } from '../../systems/hero';
+import type { Hero, Worn } from '../../systems/hero';
+import { findChange, type LootCard } from '../../systems/loot';
 import { inFight, isStanding } from '../../systems/morale';
 import {
   canStartRaid,
@@ -21,6 +25,7 @@ import {
 import { isBetterRun, loadBestRun, recordRun, type RunScore } from '../../systems/bestRun';
 import {
   callNextWave,
+  chooseCard,
   giveUpRun,
   isBreak,
   runFelled,
@@ -32,6 +37,7 @@ import { heroPlaces } from '../../systems/housing';
 import { randomSeed } from '../../systems/rng';
 import type { TerrainType } from '../../systems/terrain';
 import { type Button, makeButton } from '../../ui/Button';
+import { LootPrompt, type LootCardText } from '../../ui/LootPrompt';
 import { SkillBar } from '../../ui/SkillBar';
 import { COLORS, FONT, FONT_FAMILY } from '../../ui/theme';
 import { CELL, cellCenter, PAWN_RADIUS, type Point, stepPos } from './cells';
@@ -59,6 +65,23 @@ const GIVE_UP = { x: 124, y: 290, width: 200, height: 84 };
 const CONFIRM_AFTER_MS = 600;
 /** How long the button asks before it goes back to what it was. */
 const ASK_MS = 3000;
+
+/** Like "+14 attack, -0.1 speed": every stat of a find that changes. */
+function changeText(change: DerivedStats): string {
+  const parts: Array<[number, string, number]> = [
+    [change.attack, 'attack', 0],
+    [change.hp, 'health', 0],
+    [change.critPct, '% crit', 0],
+    [change.moveSpeed, 'speed', 1],
+  ];
+  return parts
+    .map(([by, name, digits]) => [by.toFixed(digits), name])
+    .filter(([by]) => Number(by) !== 0)
+    .map(
+      ([by, name]) => `${by.startsWith('-') ? '' : '+'}${by}${name[0] === '%' ? '' : ' '}${name}`
+    )
+    .join(', ');
+}
 
 /** What a finished run hands to the Results scene. */
 export interface RunResult {
@@ -97,6 +120,8 @@ export interface RaidHost {
   onStructureBroken(): void;
   /** A wave is over, and a break begins: keep what was earned. */
   onBreak(): void;
+  /** A card was taken: resources or heroes may have changed. */
+  onLootTaken(): void;
   /** The fortress has fallen, or the player gave up. */
   onRunOver(result: RunResult): void;
   syncHeroes(): void;
@@ -124,6 +149,7 @@ export class FortressRaid {
   private readonly alert: Phaser.GameObjects.Text;
   private readonly nextWave: Button;
   private readonly giveUp: Button;
+  private readonly loot: LootPrompt;
   /** How long "Give up" has been asking "Really?"; null while it does not. */
   private askedForMs: number | null = null;
   private readonly buildX: number;
@@ -171,8 +197,10 @@ export class FortressRaid {
       variant: 'secondary',
       onClick: () => this.tapGiveUp(),
     }).setVisible(false);
+    this.loot = new LootPrompt(scene, (index) => this.takeLoot(index));
     this.buildX = stage.footer.build.x;
     uiLayer.add([this.skillBar.root, this.nextWave, this.giveUp, this.hint, this.alert]);
+    uiLayer.add(this.loot.root);
   }
 
   /** Whether a run is under way, breaks included. */
@@ -185,12 +213,18 @@ export class FortressRaid {
     return !!this.run && !isBreak(this.run);
   }
 
-  /** Whether a touch lands on a button that lies over the map. */
+  /** Whether the player has a card to take before the break goes on. */
+  isChoosing(): boolean {
+    return !!this.run && !this.run.over && this.run.cards !== null;
+  }
+
+  /** Whether a touch is not for the map: on a button over it, or while cards are open. */
   isOverButton(p: Point): boolean {
     return (
-      this.giveUp.visible &&
-      Math.abs(p.x - GIVE_UP.x) <= GIVE_UP.width / 2 &&
-      Math.abs(p.y - GIVE_UP.y) <= GIVE_UP.height / 2
+      this.isChoosing() ||
+      (this.giveUp.visible &&
+        Math.abs(p.x - GIVE_UP.x) <= GIVE_UP.width / 2 &&
+        Math.abs(p.y - GIVE_UP.y) <= GIVE_UP.height / 2)
     );
   }
 
@@ -228,6 +262,11 @@ export class FortressRaid {
     if (fighter.hp <= 0) return 'Fallen: back after this run';
     if (fighter.fled) return 'Fled: back after this run';
     return fighter.fleeing ? 'Fleeing: Rally turns them around' : null;
+  }
+
+  /** What a hero has from cards in this run. */
+  wornBy(hero: Hero): Worn | undefined {
+    return this.run?.worn.get(hero.id);
   }
 
   private fighterOf(hero: Hero): Fighter | undefined {
@@ -295,6 +334,8 @@ export class FortressRaid {
     const { run } = this;
     if (!run || run.over) return;
     this.tickGiveUp(dt);
+    this.loot.tick(dt);
+    if (this.isChoosing()) return;
     if (this.following && this.isFighting()) this.followFight(run.raid, dt);
     this.acc = Math.min(this.acc + dt, STEP_MS * MAX_STEPS_PER_FRAME);
     if (this.acc < STEP_MS) return;
@@ -327,6 +368,37 @@ export class FortressRaid {
     this.syncRaid(run.raid);
     if (run.beaten > 0) recordRun(this.score(run));
     this.host.onBreak();
+    if (run.cards) this.loot.show(run.cards.map((card) => this.cardText(run, card)));
+  }
+
+  /** A tap on a card: the countdown of the break begins. */
+  private takeLoot(index: number): void {
+    const { run } = this;
+    if (!run || !chooseCard(run, this.stage.state, index)) return;
+    this.loot.hide();
+    this.syncRaid(run.raid);
+    this.host.onLootTaken();
+  }
+
+  private cardText(run: RunState, card: LootCard): LootCardText {
+    if (card.kind === 'resources') {
+      return { title: 'Supplies', sub: `+${card.amount} resources` };
+    }
+    if (card.kind === 'supper') {
+      const share = Math.round(LOOT.supperHeal * 100);
+      return { title: 'Supper', sub: `Everyone standing: +${share}% health` };
+    }
+    const { hero } = run.raid.fighters.find((f) => f.hero.id === card.heroId)!;
+    if (card.kind === 'secondWind') {
+      return { title: 'Second wind', sub: `${hero.name} comes back, half healed` };
+    }
+    const { gearId, rarity } = card;
+    const change = findChange(hero, run.worn.get(hero.id), gearId, rarity);
+    return {
+      title: `${getGear(gearId)!.name}, ${rarity}`,
+      sub: `${hero.name}: ${changeText(change)}`,
+      rarity,
+    };
   }
 
   private finish(run: RunState, gaveUp = false): void {
@@ -526,9 +598,10 @@ export class FortressRaid {
 
     footer.back.setVisible(!run);
     footer.raid.setVisible(!run);
-    footer.build.setVisible(!fighting).setX(inBreak ? BUILD_X_IN_BREAK : this.buildX);
+    const choosing = this.isChoosing();
+    footer.build.setVisible(!fighting && !choosing).setX(inBreak ? BUILD_X_IN_BREAK : this.buildX);
     this.nextWave
-      .setVisible(inBreak)
+      .setVisible(inBreak && !choosing)
       .setEnabled(!!run && run.breakLeftMs <= WAVES.breakMs - NEXT_WAVE_LOCK_MS);
     this.giveUp.setVisible(!!run);
     this.skillBar.setVisible(fighting);
@@ -539,7 +612,7 @@ export class FortressRaid {
       return;
     }
     if (inBreak) {
-      this.hint.setText(`Now: +${WAVES.earlyBonus} resources`);
+      this.hint.setText(choosing ? '' : `Now: +${WAVES.earlyBonus} resources`);
       return;
     }
 
@@ -561,7 +634,9 @@ export class FortressRaid {
       const last = won
         ? `Wave ${run.wave} beaten: +${RAID_RULES.rewardResources} resources`
         : `Wave ${run.wave} withdrew: no reward`;
-      const next = `Wave ${run.wave + 1} in ${Math.ceil(run.breakLeftMs / 1000)}`;
+      const next = run.cards
+        ? 'The next one waits'
+        : `Wave ${run.wave + 1} in ${Math.ceil(run.breakLeftMs / 1000)}`;
       this.alert.setColor(COLORS.gold).setText(`${last}\n${next}`);
       return;
     }

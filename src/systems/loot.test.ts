@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { LOOT } from '../data/loot';
 import { WAVES } from '../data/waves';
 import { createInitialFortress, indexOf } from './grid';
-import { type Hero, heroStats, makePlayerHero } from './hero';
+import { gearNames, type Hero, heroStats, makePlayerHero } from './hero';
 import { drawCards, lootMods, type LootCard, takeCard, type WornInRun } from './loot';
 import type { Fighter } from './raid';
 import type { TerrainType } from './terrain';
@@ -66,7 +66,10 @@ describe('the cards after a wave', () => {
       );
     expect(gear(fighters(hero('a')))).toEqual(new Set(['iron-sword', 'leather-armor']));
     expect(gear(fighters(hero('a', 4)))).toEqual(new Set(LOOT.gearIds));
-    const best = { weapon: lootMods('war-axe', 'epic'), armor: lootMods('plate-armor', 'epic') };
+    const best = {
+      weapon: { name: 'axe', mods: lootMods('war-axe', 'epic') },
+      armor: { name: 'plate', mods: lootMods('plate-armor', 'epic') },
+    };
     expect(gear(fighters(hero('a', 4)), new Map([['a', best]]))).toEqual(new Set());
   });
 
@@ -106,6 +109,8 @@ describe('what a card does', () => {
     expect(run.raid.fighters[0]).toMatchObject({ maxHp: f.maxHp, hp: f.hp, attack });
     expect(own.equipment).toEqual({ armor: 'leather-armor', weapon: 'iron-sword' });
     expect(heroStats(own).hp).toBe(maxHp);
+    expect(gearNames(own, run.worn.get('a'))).toEqual(['Iron Sword', 'Leather Armor, epic']);
+    expect(gearNames(own)).toEqual(['Iron Sword', 'Leather Armor']);
   });
 
   it('brings the strongest hero who is out back with half health', () => {
