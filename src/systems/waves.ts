@@ -12,11 +12,13 @@ import { WAVES } from '../data/waves';
 import { MORALE } from '../data/morale';
 import type { FortressState } from './grid';
 import type { Hero } from './hero';
+import { drawCards, type LootCard, takeCard } from './loot';
 import { addMorale, isStanding } from './morale';
 import { type RaidEvent, type RaidState, settleHeroes, startRaid, tickRaid } from './raid';
 import { mulberry32 } from './rng';
 import type { SavedRun } from './runSave';
 import type { TerrainType } from './terrain';
+import type { WornInRun } from './worn';
 
 export interface RunState {
   seed: number;
@@ -34,6 +36,10 @@ export interface RunState {
   clockMs: number;
   /** In a break that came back after a reload, which earns no early bonus. */
   resumed: boolean;
+  /** Cards to choose from after a beaten wave; the break waits for it. */
+  cards: LootCard[] | null;
+  /** What the heroes have from cards, for this run only. */
+  worn: WornInRun;
   over: boolean;
 }
 
@@ -116,6 +122,8 @@ export function startRun(
       felledBefore: 0,
       clockMs: 0,
       resumed: false,
+      cards: null,
+      worn: new Map(),
       over: false,
     }
   );
@@ -133,7 +141,10 @@ export function resumeRun(
 ): RunState | null {
   const fighters = new Map(saved.fighters.map((f) => [f.id, f]));
   if (fighters.size !== heroes.length || !heroes.every((h) => fighters.has(h.id))) return null;
-  const raid = startRaid(state, terrain, heroes, waveSeed(saved.seed, saved.wave), []);
+  const worn: WornInRun = new Map(
+    saved.fighters.flatMap(({ id, worn: own }) => (own ? [[id, own] as const] : []))
+  );
+  const raid = startRaid(state, terrain, heroes, waveSeed(saved.seed, saved.wave), [], worn);
   if (!raid) return null;
   raid.outcome = 'withdrawn'; // a wave without raiders, and over
   for (const f of raid.fighters) {
@@ -151,6 +162,9 @@ export function resumeRun(
     felledBefore: saved.felled,
     clockMs: saved.clockMs,
     resumed: true,
+    // Drawn again from the same seed and team, they are the same cards.
+    cards: saved.choosing ? drawCards(saved.seed, saved.wave, raid.fighters, worn) : null,
+    worn,
     over: false,
   };
 }
@@ -179,7 +193,7 @@ export function tickRun(
   terrain: readonly TerrainType[],
   dtMs: number
 ): RaidEvent[] {
-  if (run.over) return [];
+  if (run.over || run.cards) return [];
   run.clockMs += dtMs;
   if (isBreak(run)) {
     run.breakLeftMs = Math.max(0, run.breakLeftMs - dtMs);
@@ -202,6 +216,7 @@ export function tickRun(
       f.hp += amount;
       events.push({ type: 'heroHealed', heroId: f.hero.id, amount });
     }
+    if (outcome === 'won') run.cards = drawCards(run.seed, run.wave, fighters, run.worn);
   }
   return events;
 }
@@ -211,13 +226,22 @@ export function earlyBonus(run: RunState): number {
   return run.resumed ? 0 : WAVES.earlyBonus;
 }
 
+/** Take one of the cards, which starts the clock of the break. */
+export function chooseCard(run: RunState, state: FortressState, index: number): boolean {
+  const card = run.cards?.[index];
+  if (!card || run.over) return false;
+  takeCard(card, run.raid.fighters, run.worn, state);
+  run.cards = null;
+  return true;
+}
+
 /** Call the next wave before the break is over, for a small bonus. */
 export function callNextWave(
   run: RunState,
   state: FortressState,
   terrain: readonly TerrainType[]
 ): boolean {
-  if (!isBreak(run)) return false;
+  if (!isBreak(run) || run.cards) return false;
   const bonus = earlyBonus(run);
   enterNextWave(run, state, terrain);
   if (run.over) return false;
@@ -245,7 +269,8 @@ function enterNextWave(run: RunState, state: FortressState, terrain: readonly Te
     terrain,
     heroes,
     waveSeed(run.seed, wave),
-    waveGroups(run.seed, wave)
+    waveGroups(run.seed, wave),
+    run.worn
   );
   run.breakLeftMs = 0;
   if (!raid) {

@@ -2,12 +2,14 @@
  * The run under way, in a save of its own: small, versioned, and apart from the
  * fortress and the heroes, so that a broken one costs nothing but the run.
  *
- * It is written once, as a break begins, and holds what the next wave starts from.
- * Nothing in it changes until the next break, so a page reloaded in the middle of a
+ * It is written as a break begins and again when a card is taken, before the clock
+ * of the break runs, and holds what the next wave starts from. Nothing in it
+ * changes until the next break, so a page reloaded in the middle of a
  * wave goes back to the break before it, and no time or reward counts twice.
  */
 
 import { isBreak, runFelled, type RunState } from './waves';
+import { readWorn, type Worn } from './worn';
 
 export const RUN_SAVE_KEY = 'fortgion.run.v1';
 const RUN_SAVE_VERSION = 1;
@@ -18,6 +20,8 @@ export interface SavedFighter {
   hp: number;
   morale: number;
   fled: boolean;
+  /** What the hero has from cards; absent for who has nothing. */
+  worn?: Worn;
 }
 
 export interface SavedRun {
@@ -27,6 +31,8 @@ export interface SavedRun {
   beaten: number;
   felled: number;
   clockMs: number;
+  /** Whether a card was still to be taken. */
+  choosing?: boolean;
   fighters: SavedFighter[];
 }
 
@@ -36,7 +42,8 @@ function isCount(v: unknown): v is number {
 
 function isSavedFighter(v: unknown): v is SavedFighter {
   if (typeof v !== 'object' || v === null) return false;
-  const { id, hp, morale, fled } = v as Record<string, unknown>;
+  const { id, hp, morale, fled, worn } = v as Record<string, unknown>;
+  if (worn !== undefined && !readWorn(worn)) return false;
   return typeof id === 'string' && isCount(hp) && isCount(morale) && typeof fled === 'boolean';
 }
 
@@ -49,11 +56,13 @@ export function saveRun(run: RunState): void {
     beaten: run.beaten,
     felled: runFelled(run),
     clockMs: run.clockMs,
+    choosing: run.cards !== null,
     fighters: run.raid.fighters.map(({ hero, hp, morale, fled }) => ({
       id: hero.id,
       hp: Math.max(0, hp),
       morale,
       fled,
+      worn: run.worn.get(hero.id),
     })),
   };
   try {
@@ -69,12 +78,23 @@ export function loadRun(): SavedRun | null {
   try {
     const data: unknown = JSON.parse(localStorage.getItem(RUN_SAVE_KEY) ?? 'null');
     if (typeof data !== 'object' || data === null) return null;
-    const { v, seed, wave, beaten, felled, clockMs, fighters } = data as Record<string, unknown>;
+    const { v, seed, wave, beaten, felled, clockMs, choosing, fighters } = data as Record<
+      string,
+      unknown
+    >;
     if (v !== RUN_SAVE_VERSION) return null;
     if (![seed, wave, beaten, felled, clockMs].every(isCount)) return null;
     if (!Number.isInteger(wave) || (wave as number) < 1) return null;
     if (!Array.isArray(fighters) || !fighters.every(isSavedFighter)) return null;
-    return { seed, wave, beaten, felled, clockMs, fighters } as SavedRun;
+    return {
+      seed,
+      wave,
+      beaten,
+      felled,
+      clockMs,
+      choosing: choosing === true,
+      fighters,
+    } as SavedRun;
   } catch {
     return null;
   }

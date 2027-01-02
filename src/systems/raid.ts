@@ -43,6 +43,7 @@ import { findPath, isOpenGround, isWalkable } from './pathfind';
 import { mulberry32 } from './rng';
 import { rehydratePath, tickWorld } from './task';
 import type { TerrainType } from './terrain';
+import type { Worn } from './worn';
 
 /** A step from the current cell to the next one. */
 interface Step {
@@ -233,7 +234,8 @@ export function startRaid(
   terrain: readonly TerrainType[],
   heroes: readonly Hero[],
   seed: number,
-  groups: readonly RaidGroup[] = FIRST_RAID
+  groups: readonly RaidGroup[] = FIRST_RAID,
+  worn: ReadonlyMap<string, Worn> = new Map()
 ): RaidState | null {
   const hold = strongholdCell(state);
   if (hold < 0) return null;
@@ -242,7 +244,7 @@ export function startRaid(
   if (starts.length === 0) return null;
 
   const fighters = heroes.map((hero): Fighter => {
-    const { hp, attack, critPct, moveSpeed } = heroStats(hero);
+    const { hp, attack, critPct, moveSpeed } = heroStats(hero, worn.get(hero.id));
     return {
       hero,
       hp,

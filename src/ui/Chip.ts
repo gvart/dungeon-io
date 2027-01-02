@@ -9,6 +9,8 @@ export interface ChipConfig {
   h: number;
   title: string;
   sub: string;
+  /** Bigger text, for a card. */
+  large?: boolean;
   onTap: () => void;
   /** A tap while disabled, say to tell why. */
   onRefused?: () => void;
@@ -26,6 +28,7 @@ export class Chip extends Phaser.GameObjects.Container {
   private readonly chipW: number;
   private readonly chipH: number;
   private selected = false;
+  private frame: number | null = null;
   private enabled = true;
   /** Armed once a press starts on this chip; survives a stray pointerout. */
   private armed = false;
@@ -43,15 +46,20 @@ export class Chip extends Phaser.GameObjects.Container {
     this.add(this.gfx);
 
     this.titleText = scene.add
-      .text(0, -12, cfg.title, {
+      .text(0, cfg.large ? -28 : -12, cfg.title, {
         fontFamily: FONT_FAMILY,
-        fontSize: FONT.small,
+        fontSize: cfg.large ? FONT.button : FONT.small,
         color: COLORS.text,
         fontStyle: 'bold',
       })
       .setOrigin(0.5);
     this.subText = scene.add
-      .text(0, 14, cfg.sub, { fontFamily: FONT_FAMILY, fontSize: '14px', color: COLORS.muted })
+      .text(0, cfg.large ? 24 : 14, cfg.sub, {
+        fontFamily: FONT_FAMILY,
+        fontSize: cfg.large ? '22px' : '14px',
+        color: cfg.large ? COLORS.gold : COLORS.muted,
+        align: 'center',
+      })
       .setOrigin(0.5);
     this.add([this.titleText, this.subText]);
 
@@ -106,6 +114,13 @@ export class Chip extends Phaser.GameObjects.Container {
     return this;
   }
 
+  /** A frame in a color of its own, or null for the usual one. */
+  setFrame(color: number | null): this {
+    this.frame = color;
+    this.redraw();
+    return this;
+  }
+
   setSub(sub: string): this {
     this.subText.setText(sub);
     return this;
@@ -119,10 +134,10 @@ export class Chip extends Phaser.GameObjects.Container {
   private redraw(): void {
     const r = 12;
     const fill = this.selected ? HEX.buttonFillDown : HEX.buttonFill;
-    const border = this.selected ? HEX.selected : HEX.panelBorder;
+    const border = this.selected ? HEX.selected : (this.frame ?? HEX.panelBorder);
     this.gfx.clear();
     this.gfx.fillStyle(fill, 1);
-    this.gfx.lineStyle(this.selected ? 3 : 2, border, 1);
+    this.gfx.lineStyle(this.frame !== null ? 5 : this.selected ? 3 : 2, border, 1);
     this.gfx.fillRoundedRect(-this.chipW / 2, -this.chipH / 2, this.chipW, this.chipH, r);
     this.gfx.strokeRoundedRect(-this.chipW / 2, -this.chipH / 2, this.chipW, this.chipH, r);
     this.setAlpha(this.enabled ? 1 : 0.45);
