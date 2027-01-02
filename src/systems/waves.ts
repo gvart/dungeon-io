@@ -8,6 +8,7 @@
  */
 
 import type { RaidGroup } from '../data/enemies';
+import { STRONGHOLD_ID } from '../data/structures';
 import { WAVES } from '../data/waves';
 import { MORALE } from '../data/morale';
 import type { FortressState } from './grid';
@@ -16,6 +17,7 @@ import { addMorale, isStanding } from './morale';
 import { type RaidEvent, type RaidState, settleHeroes, startRaid, tickRaid } from './raid';
 import { mulberry32 } from './rng';
 import type { SavedRun } from './runSave';
+import { startCell } from './startCell';
 import type { TerrainType } from './terrain';
 
 export interface RunState {
@@ -174,7 +176,7 @@ export function tickRun(
   const events = tickRaid(run.raid, state, terrain, dtMs);
   const { outcome, fighters } = run.raid;
   if (outcome === 'lost') {
-    run.over = true;
+    endRun(run, state, terrain);
   } else if (outcome) {
     if (outcome === 'won') run.beaten++;
     run.breakLeftMs = WAVES.breakMs;
@@ -218,7 +220,24 @@ export function giveUpRun(
 ): void {
   if (run.over) return;
   if (!run.raid.outcome) settleHeroes(run.raid, state, terrain);
+  endRun(run, state, terrain);
+}
+
+/**
+ * The run is over, and whoever fled is back: on the way to their orders from the
+ * edge of the map, or beside the stronghold if they have none.
+ */
+function endRun(run: RunState, state: FortressState, terrain: readonly TerrainType[]): void {
   run.over = true;
+  const hold = state.cells.findIndex((c) => c?.structureId === STRONGHOLD_ID);
+  const home =
+    hold < 0 ? undefined : { col: hold % state.cols, row: Math.floor(hold / state.cols) };
+  const heroes = run.raid.fighters.map((f) => f.hero);
+  for (const { hero, fled } of run.raid.fighters) {
+    if (!fled || hero.task.kind !== 'idle') continue;
+    const others = heroes.filter((h) => h !== hero);
+    Object.assign(hero, startCell(state, terrain, others, home));
+  }
 }
 
 function enterNextWave(run: RunState, state: FortressState, terrain: readonly TerrainType[]): void {
@@ -234,7 +253,7 @@ function enterNextWave(run: RunState, state: FortressState, terrain: readonly Te
   );
   run.breakLeftMs = 0;
   if (!raid) {
-    run.over = true; // no stronghold left to defend
+    endRun(run, state, terrain); // no stronghold left to defend
     return;
   }
   // Same order as before, as both come from the same list of heroes.

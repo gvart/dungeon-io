@@ -15,7 +15,6 @@ import {
   raidersLeft,
   type RaidEvent,
   type RaidState,
-  settleHeroes,
   skillCooldownMs,
 } from '../../systems/raid';
 import { isBetterRun, loadBestRun, recordRun, type RunScore } from '../../systems/bestRun';
@@ -205,9 +204,9 @@ export class FortressRaid {
 
   /** Leaving the scene ends the run; heroes pick their orders up again. */
   abandon(): void {
-    const raid = this.run?.raid;
-    if (raid && !raid.outcome) settleHeroes(raid, this.stage.state, this.stage.terrain);
-    if (this.run) clearRun();
+    if (!this.run) return;
+    giveUpRun(this.run, this.stage.state, this.stage.terrain);
+    clearRun();
   }
 
   /** How far a unit is drawn from its true place. */

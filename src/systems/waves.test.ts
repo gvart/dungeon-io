@@ -2,12 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { WAVES } from '../data/waves';
 import { createInitialFortress, type FortressState, indexOf } from './grid';
 import { createStarterRoster, type Hero } from './hero';
-import { isWalkable } from './pathfind';
+import { findPath, isWalkable } from './pathfind';
 import { castSkill, type RaidEvent } from './raid';
 import { commandGuard } from './task';
 import { generateTerrain, type TerrainType } from './terrain';
 import {
   callNextWave,
+  giveUpRun,
   isBreak,
   runFelled,
   type RunState,
@@ -180,6 +181,56 @@ describe('a run', () => {
     state.cells.fill(null);
     expect(callNextWave(run, state, terrain)).toBe(false);
     expect(run.over).toBe(true);
+  });
+
+  describe('with heroes who fled to the edge', () => {
+    /** Two of the team are out at the edge; the second has a post beside the stronghold. */
+    const fledGame = () => {
+      const game = starterRun(1);
+      const { run, state, terrain, heroes } = game;
+      const hold = state.cells.findIndex((c) => c?.structureId === 'stronghold');
+      const fromHold = (h: { col: number; row: number }) =>
+        Math.abs(h.col - (hold % state.cols)) + Math.abs(h.row - Math.floor(hold / state.cols));
+      const post = { col: heroes[1].col, row: heroes[1].row };
+      const edge = state.cells
+        .map((_, i) => ({ col: i % state.cols, row: Math.floor(i / state.cols) }))
+        .filter((c) => c.col === 0 && isWalkable(state, terrain, c.col, c.row))
+        .filter((c) => findPath(state, terrain, c.col, c.row, post.col, post.row));
+      for (const i of [0, 1]) {
+        Object.assign(heroes[i], edge[i]);
+        Object.assign(run.raid.fighters[i], { fled: true, fleeing: true, morale: 0 });
+      }
+      commandGuard(state, terrain, heroes[1], post.col, post.row);
+      return { ...game, fromHold, post, edge };
+    };
+
+    it('brings them back beside the stronghold at the end, or sends them to their post', () => {
+      const { run, state, terrain, heroes, fromHold, post, edge } = fledGame();
+      expect(fromHold(heroes[0])).toBeGreaterThan(3);
+      giveUpRun(run, state, terrain);
+      expect(fromHold(heroes[0])).toBeLessThanOrEqual(3);
+      expect(isWalkable(state, terrain, heroes[0].col, heroes[0].row)).toBe(true);
+      expect(new Set(heroes.map((h) => indexOf(state, h.col, h.row))).size).toBe(heroes.length);
+      expect(heroes[1]).toMatchObject(edge[1]);
+      expect(heroes[1].task.path?.at(-1)).toBe(indexOf(state, post.col, post.row));
+    });
+
+    it('does so when the fortress falls too, but not in a break', () => {
+      const { run, state, tick, heroes, fromHold, edge } = fledGame();
+      const { raid } = run;
+      for (const r of raid.raiders) r.hp = 0;
+      raid.groups = [];
+      tick();
+      expect(isBreak(run)).toBe(true);
+      expect(heroes[0]).toMatchObject(edge[0]);
+      for (let t = 0; t < WAVES.breakMs; t += TICK) tick();
+      expect(run.wave).toBe(2);
+      for (const f of run.raid.fighters) if (!f.fled) f.hp = 0;
+      for (let t = 0; t < 600_000 && !run.over; t += TICK) tick();
+      expect(run.raid.outcome).toBe('lost');
+      expect(fromHold(heroes[0])).toBeLessThanOrEqual(3);
+      expect(state.cells.some((c) => c?.structureId === 'stronghold')).toBe(true);
+    });
   });
 
   it('goes the same way for the same seed', () => {
