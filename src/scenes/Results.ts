@@ -21,10 +21,10 @@ export class ResultsScene extends BaseScene {
     super('Results');
   }
 
-  create({ run, best, isBest }: Partial<RunResult>): void {
+  create({ run, best, isBest, gaveUp }: Partial<RunResult>): void {
     this.enter();
     const top = this.cy - 300;
-    this.heading('The fortress has fallen', top - 90);
+    this.heading(gaveUp ? 'You gave up the run' : 'The fortress has fallen', top - 90);
     this.panel(this.cx, top + PANEL_H / 2, PANEL_W, PANEL_H);
 
     if (run && best) {

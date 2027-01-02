@@ -11,7 +11,7 @@ import type { RaidGroup } from '../data/enemies';
 import { WAVES } from '../data/waves';
 import type { FortressState } from './grid';
 import type { Hero } from './hero';
-import { type RaidEvent, type RaidState, startRaid, tickRaid } from './raid';
+import { type RaidEvent, type RaidState, settleHeroes, startRaid, tickRaid } from './raid';
 import { mulberry32 } from './rng';
 import type { TerrainType } from './terrain';
 
@@ -160,6 +160,17 @@ export function callNextWave(
   if (run.over) return false;
   state.resources += WAVES.earlyBonus;
   return true;
+}
+
+/** End a run by choice. What was earned stays; the wave under way does not count. */
+export function giveUpRun(
+  run: RunState,
+  state: FortressState,
+  terrain: readonly TerrainType[]
+): void {
+  if (run.over) return;
+  if (!run.raid.outcome) settleHeroes(run.raid, state, terrain);
+  run.over = true;
 }
 
 function enterNextWave(run: RunState, state: FortressState, terrain: readonly TerrainType[]): void {
