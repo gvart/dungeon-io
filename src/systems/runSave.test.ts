@@ -14,6 +14,7 @@ import { commandGuard, rehydratePath, tickWorld } from './task';
 import { generateTerrain, type TerrainType } from './terrain';
 import {
   callNextWave,
+  chooseCard,
   earlyBonus,
   isBreak,
   resumeRun,
@@ -53,8 +54,15 @@ function newGame(seed: number): Game {
   return { state, terrain, heroes, run: startRun(state, terrain, heroes, seed)! };
 }
 
+/** Take one of the cards, if there are any: another one in each wave. */
+function choose({ state, run }: Game): void {
+  if (run.cards) chooseCard(run, state, (run.seed + run.wave) % run.cards.length);
+}
+
 /** One step as the scene plays it: the run, and in a break the world as well. */
-function step({ state, terrain, heroes, run }: Game): void {
+function step(game: Game): void {
+  const { state, terrain, heroes, run } = game;
+  choose(game);
   const inBreak = isBreak(run);
   tickRun(run, state, terrain, TICK);
   if (inBreak && isBreak(run)) {
@@ -109,7 +117,13 @@ describe('a run taken up again after a reload', () => {
         playTo(game, isBreak);
         if (game.run.over) break;
         saveRun(game.run);
+        const { cards } = game.run;
         game = reload(game);
+        expect(game.run.cards).toEqual(cards); // the same three again
+        choose(game);
+        saveRun(game.run);
+        game = reload(game);
+        expect(game.run.cards).toBeNull();
         reloads++;
         const { wave } = game.run;
         playTo(game, (run) => run.wave > wave);
@@ -124,7 +138,8 @@ describe('a run taken up again after a reload', () => {
       const game = newGame(seed);
       playTo(game, isBreak);
       if (game.run.over) continue;
-      saveRun(game.run); // once, as the break begins
+      choose(game);
+      saveRun(game.run); // once, as the clock of the break begins
       const { state, terrain, heroes, run } = game;
       playTo(game, () => run.breakLeftMs <= 12_000);
 
@@ -163,6 +178,7 @@ describe('a run taken up again after a reload', () => {
   it('goes back from the middle of a wave to the break before it, and gains nothing', () => {
     const game = newGame(1);
     playTo(game, isBreak);
+    choose(game);
     const [hurt] = game.run.raid.fighters;
     hurt.hp = hurt.maxHp * 0.5;
     hurt.morale = 60;
@@ -198,10 +214,12 @@ describe('a run taken up again after a reload', () => {
     saveRun(game.run);
     const again = reload(game);
     const { state, terrain, run } = again;
+    choose(again);
     const before = state.resources;
     expect(callNextWave(run, state, terrain)).toBe(true);
     expect(state.resources).toBe(before);
     playTo(again, isBreak);
+    choose(again);
     const then = state.resources;
     expect(callNextWave(run, state, terrain)).toBe(true);
     expect(state.resources).toBe(then + WAVES.earlyBonus);
@@ -238,6 +256,15 @@ describe('a run save that does not fit', () => {
       '7',
       'null',
       JSON.stringify({ ...good, v: 2 }),
+      ...[
+        { gear: {}, suppers: -1 },
+        { gear: null, suppers: 0 },
+        { gear: { weapon: { gearId: 'no-such', rarity: 'rare' } }, suppers: 0 },
+        { gear: { armor: { gearId: 'war-axe', rarity: 'rare' } }, suppers: 0 },
+        { gear: { weapon: { gearId: 'war-axe', rarity: 'best' } }, suppers: 0 },
+      ].map((worn) =>
+        JSON.stringify({ ...good, fighters: good.fighters.map((f) => ({ ...f, worn })) })
+      ),
       JSON.stringify({ ...good, wave: 0 }),
       JSON.stringify({ ...good, wave: 1.5 }),
       JSON.stringify({ ...good, clockMs: null }),

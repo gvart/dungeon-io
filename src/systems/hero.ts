@@ -22,10 +22,11 @@ import {
   deriveStats,
   sumStatMods,
 } from '../data/attributes';
-import { GEAR, type GearSlot, getGear } from '../data/gear';
+import { GEAR, GEAR_SLOTS, type GearSlot, getGear } from '../data/gear';
 import { getSkill, MAX_SKILL_SLOTS, SKILL_IDS } from '../data/skills';
 import { mulberry32 } from './rng';
 import type { TaskState } from './task';
+import { findMods, findName, supperFactor, type Worn } from './worn';
 
 /** Max hero level before star promotion is required to advance. */
 export const HERO_MAX_LEVEL = 20;
@@ -103,21 +104,31 @@ export function makePlayerHero(id: string, name: string, attr: Attributes, col =
 }
 
 /** Flat stat bonus a hero gets from equipped gear and slotted passive skills. */
-function gearAndSkillBonus(hero: Hero): Partial<DerivedStats> {
+function gearAndSkillBonus(hero: Hero, worn?: Worn): Partial<DerivedStats> {
   const mods: Array<Partial<DerivedStats> | undefined> = [];
-  for (const slot of Object.keys(hero.equipment) as GearSlot[]) {
+  for (const slot of GEAR_SLOTS) {
     const id = hero.equipment[slot];
-    if (id) mods.push(getGear(id)?.mods);
+    const find = worn?.gear[slot];
+    mods.push(find ? findMods(find) : id ? getGear(id)?.mods : undefined);
   }
   for (const id of hero.skills) mods.push(getSkill(id)?.mods);
   return sumStatMods(mods);
 }
 
+/** Names of everything a hero wears, in slot order. */
+export function gearNames(hero: Hero, worn?: Worn): string[] {
+  return GEAR_SLOTS.flatMap((slot) => {
+    const id = hero.equipment[slot];
+    const find = worn?.gear[slot];
+    return find ? findName(find) : id ? (getGear(id)?.name ?? []) : [];
+  });
+}
+
 /** Derived stats for a hero: attributes + level + gear/skills, scaled by stars. */
-export function heroStats(hero: Hero): DerivedStats {
-  const base = deriveStats(hero.attributes, hero.level, gearAndSkillBonus(hero));
+export function heroStats(hero: Hero, worn?: Worn): DerivedStats {
+  const base = deriveStats(hero.attributes, hero.level, gearAndSkillBonus(hero, worn));
   const starMul = 1 + STAR_POWER_PER_STAR * hero.stars;
-  return { ...base, hp: base.hp * starMul, attack: base.attack * starMul };
+  return { ...base, hp: base.hp * starMul * supperFactor(worn), attack: base.attack * starMul };
 }
 
 /** Extra resources per gather unit from slotted skills (e.g. Scavenger). */

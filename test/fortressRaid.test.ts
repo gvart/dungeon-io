@@ -18,6 +18,16 @@ import type { RunState } from '../src/systems/waves';
 
 /** Boots the real FortressScene and plays raids through its update loop. */
 
+/** The three cards, and what they say. */
+interface Loot {
+  root: Phaser.GameObjects.Container;
+  chips: Array<{
+    titleText: { text: string };
+    subText: { text: string };
+    emit(event: string): void;
+  }>;
+}
+
 interface Internals {
   state: FortressState;
   heroWorld: HeroWorld;
@@ -26,6 +36,8 @@ interface Internals {
   run: RunState | null;
   nextWave: Button;
   giveUp: Button;
+  takeLoot(index: number): void;
+  loot: Loot;
   overUi(p: { x: number; y: number }): boolean;
   arrivalOpen(): boolean;
   tapCell(col: number, row: number): void;
@@ -53,6 +65,8 @@ interface Parts {
     run: RunState | null;
     nextWave: Button;
     giveUp: Button;
+    takeLoot(index: number): void;
+    loot: Loot;
     hint: Phaser.GameObjects.Text;
     alert: Phaser.GameObjects.Text;
     following: boolean;
@@ -125,6 +139,8 @@ function flatten(scene: Omit<Internals, 'raid' | 'run'> & Parts): Internals {
       return mapInput.gesture;
     },
     beginRaid: () => part.begin(),
+    takeLoot: (index) => part.takeLoot(index),
+    loot: part.loot,
   };
 }
 
@@ -194,11 +210,14 @@ function labelOf(button: Button): string {
   return (button as unknown as { label: { text: string } }).label.text;
 }
 
-/** Beat the wave under way at once. */
+/** Beat the wave under way at once, and take the first card. */
 function winWave(scene: Internals): void {
   scene.raid!.groups = [];
   for (const raider of scene.raid!.raiders) raider.hp = 0;
   play(scene, 100);
+  // Not "Second wind": it would put a hero back on their feet whom a test wants fallen.
+  const { cards } = scene.run!;
+  if (cards) scene.takeLoot(cards.findIndex((card) => card.kind !== 'secondWind'));
 }
 
 /** Let real time pass until the Results scene shows; returns its texts. */
@@ -241,6 +260,9 @@ describe('raid in the Fortress scene', () => {
     expect(scene.raid!.outcome).toBe('won');
     expect(scene.raiderSprites.size).toBe(0);
     expect(scene.hudText.text).toContain(`Resources ${resources + 40}`);
+    expect(scene.raidAlert.text).toBe('Wave 1 beaten: +40 resources\nWave 2 waits');
+    scene.takeLoot(0);
+    play(scene, 100);
     expect(scene.raidAlert.text).toBe('Wave 1 beaten: +40 resources\nWave 2 in 20');
     expect(loadBestRun()).toMatchObject({ waves: 1, felled: 5 }); // kept even if the page closes now
     play(scene, 19_000);
@@ -552,6 +574,47 @@ describe('raid in the Fortress scene', () => {
     play(again, 200_000, () => again.run!.over);
     expect(loadRun()).toBeNull();
     expect(await results()).toContain('A new best run!');
+  }, 20000);
+
+  it('offers three cards after a wave, and the same ones after a reload', async () => {
+    const said = ({ loot }: Internals): string[] =>
+      loot.chips.map((c) => `${c.titleText.text}: ${c.subText.text}`);
+    const scene = await boot(true);
+    scene.beginRaid();
+    expect(scene.loot.root.visible).toBe(false);
+    scene.raid!.groups = [];
+    for (const raider of scene.raid!.raiders) raider.hp = 0;
+    play(scene, 100);
+    expect(scene.loot.root.visible).toBe(true);
+    expect(scene.nextWave.visible).toBe(false);
+    expect(scene.footer.build.visible).toBe(false);
+    play(scene, 30_000);
+    expect(scene.run).toMatchObject({ wave: 1, breakLeftMs: 20_000 }); // it waits
+    const offered = said(scene);
+    expect(offered).toHaveLength(3);
+    game.destroy(true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const again = await bootPage();
+    expect(again.loot.root.visible).toBe(true);
+    expect(said(again)).toEqual(offered);
+    again.takeLoot(1);
+    expect(again.loot.root.visible).toBe(false);
+    play(again, 1000);
+    expect(again.nextWave.visible).toBe(true);
+    const full = again.raid!.fighters.map((f) => f.maxHp);
+    const worn = [...again.run!.worn];
+    game.destroy(true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const third = await bootPage();
+    expect(third.loot.root.visible).toBe(false);
+    expect([...third.run!.worn]).toEqual(worn);
+    expect(third.raid!.fighters.map((f) => f.maxHp)).toEqual(full);
+    tap(third.giveUp);
+    play(third, 1000);
+    tap(third.giveUp);
+    expect(loadRun()).toBeNull();
   }, 20000);
 
   it('starts as always when the saved run does not fit, and keeps the other saves', async () => {

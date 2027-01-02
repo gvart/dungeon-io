@@ -330,6 +330,7 @@ export class FortressScene extends BaseScene {
       this.acc = 0; // the world stands still meanwhile
       return;
     }
+    if (this.raid.isChoosing()) return;
     // Between two waves the world goes on, but recruits wait for the end of the run.
     const inRun = this.raid.isActive();
     const { heroes } = this.heroWorld;
@@ -451,6 +452,7 @@ export class FortressScene extends BaseScene {
     const last = this.heroWorld.heroes.length === 1 ? 'last hero' : null;
     this.heroPanel.setDuty({
       noOrders: this.raid.noOrdersReason(hero),
+      worn: this.raid.wornBy(hero),
       canWork: !this.raid.isFighting(),
       staysBecause: this.raid.isActive() ? 'not in a run' : last,
     });
@@ -587,7 +589,12 @@ export class FortressScene extends BaseScene {
         },
         onStructureBroken: () => this.structuresChanged(),
         onBreak: () => {
+          if (this.raid.isChoosing()) this.deselectHero(); // the cards lie over the panel
           this.syncDuty();
+          this.saveAll();
+        },
+        onLootTaken: () => {
+          this.updateHud();
           this.saveAll();
         },
         onRunOver: (result) => {

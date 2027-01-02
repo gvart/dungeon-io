@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
+import { LOOT } from '../data/loot';
 import { WAVES } from '../data/waves';
 import { createInitialFortress, type FortressState, indexOf } from './grid';
 import { createStarterRoster, type Hero } from './hero';
+import { takeCard } from './loot';
+import { isStanding } from './morale';
 import { isWalkable } from './pathfind';
 import { castSkill, type RaidEvent } from './raid';
 import { commandGuard } from './task';
 import { generateTerrain, type TerrainType } from './terrain';
 import {
   callNextWave,
+  chooseCard,
   isBreak,
   runFelled,
   type RunState,
@@ -44,7 +48,12 @@ function starterRun(seed: number, setup: Setup = () => undefined) {
   state.cells[indexOf(state, near[3].col, near[3].row)] = { structureId: 'stronghold' };
   setup({ state, terrain, heroes, hold: near[3] });
   const run = startRun(state, terrain, heroes, seed)!;
-  const tick = (): RaidEvent[] => tickRun(run, state, terrain, TICK);
+  /** Without loot, unless a test wants the cards. */
+  const tick = (takeCards = false): RaidEvent[] => {
+    const events = tickRun(run, state, terrain, TICK);
+    if (!takeCards) run.cards = null;
+    return events;
+  };
   return { run, state, terrain, heroes, tick };
 }
 
@@ -294,3 +303,29 @@ describe('walls two cells from the stronghold', () => {
     expect(beaten(24)).toBeGreaterThanOrEqual(without - 0.5);
   }, 120_000);
 });
+
+it('beats more waves with a card after each, and more still with the best one', () => {
+  /** What the team is worth with a card: blows dealt times blows taken. */
+  const worth = ({ raid, cards, worn }: RunState, state: FortressState, index: number): number => {
+    const team = raid.fighters.map((f) => ({ ...f }));
+    takeCard(cards![index], team, new Map(worn), { ...state });
+    return team.reduce((n, f) => n + (isStanding(f) ? f.hp * f.attack : 0), 0);
+  };
+  const beaten = (choose: ((values: number[], seed: number) => number) | null): number => {
+    const waves = Array.from({ length: 60 }, (_, seed) => {
+      const { run, state, tick } = starterRun(seed);
+      for (let t = 0; t < 3_600_000 && !run.over; t += TICK) {
+        tick(choose !== null);
+        if (!choose || !run.cards) continue;
+        const values = [0, 1, 2].map((i) => worth(run, state, i));
+        chooseCard(run, state, choose(values, seed + run.wave));
+      }
+      return run.beaten;
+    });
+    return waves.reduce((a, b) => a + b) / waves.length;
+  };
+  const any = beaten((_, n) => n % LOOT.cards);
+  const best = beaten((values) => values.indexOf(Math.max(...values)));
+  expect(best).toBeGreaterThanOrEqual(beaten(null) + 1);
+  expect(best).toBeGreaterThanOrEqual(any + 0.5);
+}, 120_000);

@@ -163,6 +163,7 @@ describe('morale from wave to wave', () => {
     tickRun(game, state, terrain, TICK);
     expect(a).toMatchObject({ morale: 60, fleeing: false });
     expect(b.morale).toBe(MORALE.max);
+    game.cards = null; // no card taken
     callNextWave(game, state, terrain);
     expect(game.raid.fighters.map((f) => [f.morale, f.fled])).toEqual([
       [60, false],
