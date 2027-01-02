@@ -6,9 +6,11 @@ import { FORTRESS_SKILL_IDS, FORTRESS_SKILLS } from '../../data/fortressSkills';
 import { STRONGHOLD_ID } from '../../data/structures';
 import type { FortressState } from '../../systems/grid';
 import type { Hero } from '../../systems/hero';
+import { inFight, isStanding } from '../../systems/morale';
 import {
   canStartRaid,
   castSkill,
+  type Fighter,
   occupationLeftMs,
   raidersLeft,
   type RaidEvent,
@@ -210,12 +212,26 @@ export class FortressRaid {
 
   /** The step a hero takes toward a raider, if one is under way. */
   chaseStep(hero: Hero): { to: number; frac: number } | null {
-    return this.run?.raid.fighters.find((f) => f.hero === hero)?.step ?? null;
+    return this.fighterOf(hero)?.step ?? null;
   }
 
-  /** Whether a hero has fallen in this run, and is out until its end. */
-  hasFallen(hero: Hero): boolean {
-    return !!this.run?.raid.fighters.some((f) => f.hero === hero && f.hp <= 0);
+  /** Whether a hero has fallen or fled in this run, and is out until its end. */
+  isOut(hero: Hero): boolean {
+    const fighter = this.fighterOf(hero);
+    return !!fighter && !isStanding(fighter);
+  }
+
+  /** What to say of a hero who takes no orders now, or null. */
+  noOrdersReason(hero: Hero): string | null {
+    const fighter = this.fighterOf(hero);
+    if (!fighter) return null;
+    if (fighter.hp <= 0) return 'Fallen: back after this run';
+    if (fighter.fled) return 'Fled: back after this run';
+    return fighter.fleeing ? 'Fleeing: Rally turns them around' : null;
+  }
+
+  private fighterOf(hero: Hero): Fighter | undefined {
+    return this.run?.raid.fighters.find((f) => f.hero === hero);
   }
 
   begin(): void {
@@ -380,7 +396,7 @@ export class FortressRaid {
     const { effect, refusal, refusalAllDown } = FORTRESS_SKILLS[skillId];
     if (!events) {
       this.skillBar.refuse(skillId);
-      const standing = raid.fighters.some((f) => f.hp > 0);
+      const standing = raid.fighters.some(isStanding);
       const text = standing ? refusal : (refusalAllDown ?? refusal);
       this.refusal = { text, untilMs: raid.clockMs + REFUSAL_MS };
       this.updateHud();
@@ -395,7 +411,9 @@ export class FortressRaid {
     } else {
       this.effects.rally(
         events.flatMap((e) =>
-          e.type === 'heroHealed' ? (this.stage.heroSprites.get(e.heroId) ?? []) : []
+          e.type === 'heroCheered' || e.type === 'heroHealed'
+            ? (this.stage.heroSprites.get(e.heroId) ?? [])
+            : []
         )
       );
     }
@@ -418,7 +436,7 @@ export class FortressRaid {
     if (raid.clockMs < RAID_INTRO_MS) {
       points = raid.raiders.map((r) => stepPos(this.stage.state.cols, r.col, r.row, r.step));
     } else {
-      points = raid.fighters.filter((f) => f.hp > 0).map((f) => this.host.heroPos(f.hero));
+      points = raid.fighters.filter(inFight).map((f) => this.host.heroPos(f.hero));
     }
     if (points.length === 0) {
       points = [this.strongholdPos()];
@@ -434,7 +452,7 @@ export class FortressRaid {
 
   /** Outside of a fight: draw heroes who share a spot a little apart. */
   spreadHeroes(): void {
-    const standing = this.stage.heroes.filter((h) => !this.hasFallen(h));
+    const standing = this.stage.heroes.filter((h) => !this.isOut(h));
     this.drawApart(new Map(standing.map((h) => [h.id, this.truePos(h)])));
   }
 
@@ -457,7 +475,7 @@ export class FortressRaid {
     const { scene, state, raiderLayer, heroSprites } = this.stage;
     const at = new Map<string, Point>();
     for (const f of raid.fighters) {
-      if (f.hp > 0) at.set(f.hero.id, this.truePos(f.hero));
+      if (isStanding(f)) at.set(f.hero.id, this.truePos(f.hero));
     }
     for (const r of raid.raiders) {
       if (r.hp > 0) at.set(r.id, stepPos(state.cols, r.col, r.row, r.step));
@@ -465,7 +483,7 @@ export class FortressRaid {
     this.drawApart(at);
 
     this.host.syncHeroes();
-    for (const f of raid.fighters) heroSprites.get(f.hero.id)?.setHealth(f.hp / f.maxHp);
+    for (const f of raid.fighters) heroSprites.get(f.hero.id)?.setCondition(f);
     for (const raider of raid.raiders) {
       let sprite = this.raiderSprites.get(raider.id);
       const pos = at.get(raider.id);

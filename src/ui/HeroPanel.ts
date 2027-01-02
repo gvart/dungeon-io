@@ -18,8 +18,8 @@ export interface HeroPanelConfig {
 
 /** What a hero can be told to do right now. */
 export interface HeroDuty {
-  /** Fallen in this run, so no orders at all. */
-  fallen: boolean;
+  /** Why the hero takes no orders at all, or null. */
+  noOrders: string | null;
   /** Whether heroes work now; during a fight they are only moved and posted. */
   canWork: boolean;
   /** Why the hero cannot be sent away, or null. */
@@ -61,7 +61,7 @@ export class HeroPanel {
   private readonly sendAwayChip: Chip;
   /** When "Send away" was tapped for the first time, or null. */
   private askedAt: number | null = null;
-  private duty: HeroDuty = { fallen: false, canWork: true, staysBecause: null };
+  private duty: HeroDuty = { noOrders: null, canWork: true, staysBecause: null };
   private opened = false;
   private armed: HeroCommand | null = null;
   private hero: Hero | null = null;
@@ -206,7 +206,7 @@ export class HeroPanel {
   }
 
   private canOrder(cmd: HeroCommand): boolean {
-    return !this.duty.fallen && (this.duty.canWork || cmd === 'move' || cmd === 'guard');
+    return this.duty.noOrders === null && (this.duty.canWork || cmd === 'move' || cmd === 'guard');
   }
 
   /** Re-read the hero (after a task/level change) and repaint. */
@@ -220,9 +220,7 @@ export class HeroPanel {
       `HP ${Math.round(s.hp)}    ATK ${Math.round(s.attack)}    Crit ${Math.round(s.critPct)}%\n` +
         `Move ${s.moveSpeed.toFixed(2)}    Work ${s.workSpeed.toFixed(2)}    EXP ${Math.round(h.exp)}`
     );
-    this.taskText.setText(
-      this.duty.fallen ? 'Fallen: back after this run' : `Task: ${h.task.kind}`
-    );
+    this.taskText.setText(this.duty.noOrders ?? `Task: ${h.task.kind}`);
     this.promoteChip.setEnabled(canPromote(h)).setSub(canPromote(h) ? 'ready' : `Lv ${h.level}`);
     this.refreshArmed();
     this.refreshSendAway();

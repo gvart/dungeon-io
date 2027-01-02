@@ -3,14 +3,16 @@
  *
  * Each wave is a raid of its own (`raid.ts`), put together here from the run's
  * seed. What lasts from wave to wave is the health of the heroes: the standing
- * get some of it back, and whoever has fallen stays down until the run is over.
+ * get some of it back, and whoever has fallen or fled stays out until it is over.
  * Nothing about a run is saved except the best one (`bestRun.ts`).
  */
 
 import type { RaidGroup } from '../data/enemies';
 import { WAVES } from '../data/waves';
+import { MORALE } from '../data/morale';
 import type { FortressState } from './grid';
 import type { Hero } from './hero';
+import { addMorale, isStanding } from './morale';
 import { type RaidEvent, type RaidState, settleHeroes, startRaid, tickRaid } from './raid';
 import { mulberry32 } from './rng';
 import type { TerrainType } from './terrain';
@@ -139,7 +141,9 @@ export function tickRun(
     if (outcome === 'won') run.beaten++;
     run.breakLeftMs = WAVES.breakMs;
     for (const f of fighters) {
-      if (f.hp <= 0) continue;
+      if (!isStanding(f)) continue;
+      f.fleeing = false;
+      addMorale(f, MORALE.betweenWaves);
       const amount = Math.min(f.maxHp * WAVES.breakHeal, f.maxHp - f.hp);
       if (amount <= 0) continue;
       f.hp += amount;
@@ -191,7 +195,9 @@ function enterNextWave(run: RunState, state: FortressState, terrain: readonly Te
   }
   // Same order as before, as both come from the same list of heroes.
   raid.fighters.forEach((f, i) => {
-    f.hp = Math.min(last.fighters[i].hp, f.maxHp);
+    const { hp, morale, fled } = last.fighters[i];
+    f.hp = Math.min(hp, f.maxHp);
+    Object.assign(f, { morale, fled });
   });
   run.felledBefore += felledIn(last);
   run.wave = wave;

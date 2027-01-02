@@ -26,14 +26,19 @@
  *   the nearest raider in range.
  * - Heroes strike over a finished wall or gate at a raider on its other side, and
  *   go to such a place when it is nearer than the raider's side.
+ * - A hero who has lost all morale (`morale.ts`) runs for the edge of the map and is
+ *   out of the run there. Raiders leave them alone. With no way to the edge they
+ *   fight on.
  * - The player's fortress skills (`castSkill`) act between two ticks.
  */
 
 import { ENEMIES, type EnemyDef, FIRST_RAID, RAID_RULES, type RaidGroup } from '../data/enemies';
 import { FORTRESS_SKILLS, type FortressSkillDef } from '../data/fortressSkills';
+import { MORALE } from '../data/morale';
 import { getStructure, STRONGHOLD_ID } from '../data/structures';
 import { damageStructure, type FortressState, getCell, inBounds, indexOf, isCleared } from './grid';
 import { grantExp, type Hero, heroStats, idleTask } from './hero';
+import { addMorale, inFight, isStanding, type Morale, shakenByBlow, shakenByFall } from './morale';
 import { findPath, isWalkable } from './pathfind';
 import { mulberry32 } from './rng';
 import { rehydratePath, tickWorld } from './task';
@@ -62,9 +67,8 @@ export interface Raider {
 }
 
 /** What a raid tracks for a hero; position and orders stay on the hero itself. */
-export interface Fighter {
+export interface Fighter extends Morale {
   hero: Hero;
-  hp: number;
   maxHp: number;
   attack: number;
   critPct: number;
@@ -101,6 +105,10 @@ export interface RaidState {
 export type RaidEvent =
   | { type: 'heroHit'; heroId: string; damage: number }
   | { type: 'heroFell'; heroId: string }
+  | { type: 'heroFleeing'; heroId: string }
+  | { type: 'heroFled'; heroId: string }
+  /** Took heart again from Rally. */
+  | { type: 'heroCheered'; heroId: string }
   | { type: 'heroHealed'; heroId: string; amount: number }
   | { type: 'arrowShot'; heroId: string; raiderId: string }
   | { type: 'struckOver'; heroId: string; raiderId: string }
@@ -216,6 +224,9 @@ export function startRaid(
       hero,
       hp,
       maxHp: hp,
+      morale: MORALE.max,
+      fleeing: false,
+      fled: false,
       attack,
       critPct,
       moveSpeed,
@@ -344,6 +355,17 @@ function strikeOverCell(
   return best;
 }
 
+/** Steps a hero needs to each cell; Infinity where there is no way. */
+function stepsFrom(
+  state: FortressState,
+  terrain: readonly TerrainType[],
+  hero: { col: number; row: number }
+): number[] {
+  return distancesFrom(state, [indexOf(state, hero.col, hero.row)], (cell) =>
+    isWalkable(state, terrain, cell % state.cols, Math.floor(cell / state.cols))
+  );
+}
+
 /** The next cell on a hero's way to a raider or back to the stronghold; null to stay put. */
 function nextCell(
   raid: RaidState,
@@ -360,7 +382,7 @@ function nextCell(
       candidates = candidates.filter((r) => cellsApart(r, post) <= RAID_RULES.guardRange);
     }
   } else {
-    const friends = raid.fighters.filter((f) => f.hp > 0 && f.hero !== hero);
+    const friends = raid.fighters.filter((f) => inFight(f) && f.hero !== hero);
     candidates = candidates.filter(
       (r) =>
         r.breaking ||
@@ -374,9 +396,7 @@ function nextCell(
 
   // One search for the steps to every cell, as a search for each goal that turns
   // out to be walled off is slow.
-  const steps = distancesFrom(state, [indexOf(state, hero.col, hero.row)], (cell) =>
-    isWalkable(state, terrain, cell % state.cols, Math.floor(cell / state.cols))
-  );
+  const steps = stepsFrom(state, terrain, hero);
   const toward = (cell: number): number | null => {
     const [col, row] = [cell % state.cols, Math.floor(cell / state.cols)];
     return findPath(state, terrain, hero.col, hero.row, col, row)?.[1] ?? null;
@@ -515,13 +535,93 @@ function hurtRaider(foe: Raider, damage: number, crit: boolean, events: RaidEven
   if (foe.hp <= 0) events.push({ type: 'raiderFell', raiderId: foe.id });
 }
 
-/** Steps from each cell to the nearest standing hero, over open ground around the stronghold. */
+/** The raiders felled in `events` give everybody in the fight new heart. */
+function cheerForFallen(raid: RaidState, events: readonly RaidEvent[]): void {
+  const felled = events.filter((e) => e.type === 'raiderFell').length;
+  if (felled === 0) return;
+  for (const f of raid.fighters) if (inFight(f)) addMorale(f, felled * MORALE.raiderFell);
+}
+
+/** What the tick did to everybody's morale, and who has none left and runs. */
+function tickMorale(
+  raid: RaidState,
+  state: FortressState,
+  terrain: readonly TerrainType[],
+  dtMs: number,
+  events: RaidEvent[]
+): void {
+  cheerForFallen(raid, events);
+  const hold = strongholdAt(raid, state);
+  const { range, perSecond } = MORALE.atStronghold;
+  for (const f of raid.fighters) {
+    if (!inFight(f)) continue;
+    if (f.morale <= 0 && wayOut(state, terrain, f.hero) !== null) {
+      startFleeing(f);
+      events.push({ type: 'heroFleeing', heroId: f.hero.id });
+    } else if (cellsApart(f.hero, hold) <= range) {
+      addMorale(f, (perSecond * dtMs) / 1000);
+    }
+  }
+}
+
+/** Leave the fight. A post is kept for a hero who takes heart again; a walk is not. */
+function startFleeing(fighter: Fighter): void {
+  const { hero } = fighter;
+  const { path, stepFrac } = hero.task;
+  fighter.fleeing = true;
+  if (!fighter.step && path && path.length > 1 && stepFrac) {
+    fighter.step = { to: path[1], frac: stepFrac };
+  }
+  if (hero.task.kind !== 'guard') hero.task = idleTask();
+  hero.task.path = undefined;
+  hero.task.stepFrac = 0;
+}
+
+/** The next cell on the shortest way to the edge of the map, the own one at the edge, or null. */
+function wayOut(state: FortressState, terrain: readonly TerrainType[], hero: Hero): number | null {
+  const at = indexOf(state, hero.col, hero.row);
+  const steps = stepsFrom(state, terrain, hero);
+  let best: number | null = null;
+  steps.forEach((n, cell) => {
+    const [col, row] = [cell % state.cols, Math.floor(cell / state.cols)];
+    const edge = col === 0 || row === 0 || col === state.cols - 1 || row === state.rows - 1;
+    if (edge && n < (best === null ? Infinity : steps[best])) best = cell;
+  });
+  if (best === null || best === at) return best;
+  const [col, row] = [best % state.cols, Math.floor(best / state.cols)];
+  return findPath(state, terrain, hero.col, hero.row, col, row)?.[1] ?? null;
+}
+
+function tickFleeing(
+  state: FortressState,
+  terrain: readonly TerrainType[],
+  fighter: Fighter,
+  dtMs: number,
+  events: RaidEvent[]
+): void {
+  const { hero } = fighter;
+  const stride = (fighter.moveSpeed * dtMs) / 1000;
+  const spare = walk(fighter, hero, state.cols, stride);
+  if (fighter.step) return;
+  const next = wayOut(state, terrain, hero);
+  if (next === null) {
+    fighter.fleeing = false; // shut in by now
+  } else if (next === indexOf(state, hero.col, hero.row)) {
+    fighter.fled = true;
+    events.push({ type: 'heroFled', heroId: hero.id });
+  } else {
+    fighter.step = { to: next, frac: spare };
+    if (spare === 0) walk(fighter, hero, state.cols, stride);
+  }
+}
+
+/** Steps from each cell to the nearest hero in the fight, over open ground around the stronghold. */
 function distancesToHeroes(
   raid: RaidState,
   state: FortressState,
   terrain: readonly TerrainType[]
 ): number[] {
-  const standing = raid.fighters.filter((f) => f.hp > 0);
+  const standing = raid.fighters.filter(inFight);
   const cells = standing.map(({ hero }) => indexOf(state, hero.col, hero.row));
   const hold = raid.distance.indexOf(0);
   return distancesFrom(state, cells, (c) => c !== hold && isOpenGround(state, terrain, c));
@@ -541,15 +641,19 @@ function tickRaider(
   const spare = walk(raider, raider, state.cols, stride);
   if (raider.step) return;
 
-  const foe = raid.fighters.find((f) => f.hp > 0 && isBeside(f.hero, raider));
+  const foe = raid.fighters.find((f) => inFight(f) && isBeside(f.hero, raider));
   if (foe) {
     if (raider.cooldownMs > 0) return;
     raider.cooldownMs = def.attackIntervalMs;
     foe.hp = Math.max(0, foe.hp - def.attack);
     events.push({ type: 'heroHit', heroId: foe.hero.id, damage: def.attack });
+    shakenByBlow(foe, def.attack);
     if (foe.hp <= 0) {
       foe.step = null;
       events.push({ type: 'heroFell', heroId: foe.hero.id });
+      for (const f of raid.fighters) {
+        if (inFight(f) && cellsApart(f.hero, foe.hero) <= MORALE.friendRange) shakenByFall(f);
+      }
     }
     return;
   }
@@ -608,6 +712,7 @@ export function castSkill(
   if (!skill || raid.outcome || skillCooldownMs(raid, skillId) > 0) return null;
   const events = applySkill(raid, state, skill);
   if (events.length === 0) return null;
+  cheerForFallen(raid, events);
   raid.skillReadyAtMs.set(skillId, raid.clockMs + skill.cooldownMs);
   return events;
 }
@@ -626,7 +731,13 @@ function applySkill(
     }
   } else {
     for (const f of raid.fighters) {
-      if (f.hp <= 0 || f.hp >= f.maxHp) continue;
+      if (!isStanding(f)) continue;
+      if (f.morale < MORALE.max) {
+        addMorale(f, effect.morale);
+        f.fleeing = false;
+        events.push({ type: 'heroCheered', heroId: f.hero.id });
+      }
+      if (f.hp >= f.maxHp) continue;
       const amount = Math.min(f.maxHp * effect.share, f.maxHp - f.hp);
       f.hp += amount;
       events.push({ type: 'heroHealed', heroId: f.hero.id, amount });
@@ -652,7 +763,11 @@ export function tickRaid(
   enterGroups(raid, state);
 
   for (const fighter of raid.fighters) {
-    if (fighter.hp > 0) tickFighter(raid, state, terrain, fighter, dtMs, events);
+    if (fighter.fleeing && !fighter.fled) {
+      tickFleeing(state, terrain, fighter, dtMs, events);
+    } else if (isStanding(fighter)) {
+      tickFighter(raid, state, terrain, fighter, dtMs, events);
+    }
   }
   // Worked out at most once a tick, and only when somebody hunts.
   let heroField: number[] | undefined;
@@ -661,12 +776,14 @@ export function tickRaid(
     if (raider.hp > 0) tickRaider(raid, state, raider, toHeroes, dtMs, events);
   }
 
+  tickMorale(raid, state, terrain, dtMs, events);
+
   if (raidersLeft(raid) === 0) {
     raid.outcome = 'won';
     state.resources += RAID_RULES.rewardResources;
-    for (const f of raid.fighters) if (f.hp > 0) grantExp(f.hero, RAID_RULES.rewardExp);
+    for (const f of raid.fighters) if (inFight(f)) grantExp(f.hero, RAID_RULES.rewardExp);
   } else {
-    const defended = raid.fighters.some((f) => f.hp > 0);
+    const defended = raid.fighters.some(inFight);
     raid.occupiedMs = !defended && strongholdReached(raid, state) ? raid.occupiedMs + dtMs : 0;
     if (raid.occupiedMs >= RAID_RULES.occupationMs) raid.outcome = 'lost';
     // With nobody left to drive them off, they stay until the fortress is theirs.

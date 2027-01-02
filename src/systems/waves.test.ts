@@ -209,7 +209,8 @@ describe('balance over 20 starter teams without building', () => {
 
 it('beats at least a wave more with a tower beside the guard', () => {
   const beaten = (tower: boolean): number => {
-    const waves = SEEDS.map((seed) => {
+    // Twenty seeds are too few here: the gain swings by about a wave between samples.
+    const waves = Array.from({ length: 60 }, (_, seed) => {
       const game = starterRun(seed, ({ state, terrain, heroes, hold }) => {
         const free = (col: number, row: number) => isWalkable(state, terrain, col, row);
         const around = [-1, 0, 1].flatMap((dr) => [-1, 0, 1].map((dc) => [dc, dr]));
@@ -225,7 +226,7 @@ it('beats at least a wave more with a tower beside the guard', () => {
     return waves.reduce((a, b) => a + b) / waves.length;
   };
   expect(beaten(true)).toBeGreaterThanOrEqual(beaten(false) + 1);
-}, 60_000);
+}, 120_000);
 
 describe('walls two cells from the stronghold', () => {
   /** Mean waves beaten with `count` walls on the raiders' side, mended in every break. */

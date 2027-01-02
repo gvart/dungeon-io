@@ -485,10 +485,11 @@ describe('determinism and balance', () => {
     expect(a.heroes).toEqual(b.heroes);
   });
 
-  it('is a fair first fight: 20 starter teams lose at most one and do get hurt', () => {
+  // Nine raiders at once; the first wave of a run has five (see `waves.test.ts`).
+  it('is a hard but fair fight: 20 starter teams lose at most three and do get hurt', () => {
     const raids = Array.from({ length: 20 }, (_, seed) => starterRaid(seed).raid!);
     const average = raids.reduce((n, r) => n + healthLeft(r), 0) / raids.length;
-    expect(raids.filter((r) => r.outcome !== 'won').length).toBeLessThanOrEqual(1);
+    expect(raids.filter((r) => r.outcome !== 'won').length).toBeLessThanOrEqual(3);
     expect(average).toBeLessThanOrEqual(0.8);
     expect(average).toBeGreaterThan(0.2);
   });
