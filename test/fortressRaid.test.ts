@@ -31,7 +31,7 @@ interface Internals {
   overUi(p: { x: number; y: number }): boolean;
   arrivalOpen(): boolean;
   tapCell(col: number, row: number): void;
-  selection: { mode: string };
+  selection: { mode: string; defId?: string };
   raidHint: Phaser.GameObjects.Text;
   guide: Phaser.GameObjects.Text;
   hudText: Phaser.GameObjects.Text;
@@ -279,6 +279,26 @@ describe('raid in the Fortress scene', () => {
     expect(state.cells[hold]).not.toBeNull();
     scene.tapCell(site % state.cols, Math.floor(site / state.cols));
     expect(state.cells[site]).toBeNull();
+  }, 20000);
+
+  it('lets a hero step aside for a building, but not one who has fallen', async () => {
+    const scene = await boot(true);
+    scene.beginRaid();
+    const [fallen, idle] = scene.raid!.fighters;
+    fallen.hp = 0;
+    winWave(scene);
+    const { state } = scene;
+    state.resources = 1000;
+    scene.selection = { mode: 'build', defId: 'wall' };
+    const before = [fallen, idle].map(({ hero }) => [hero.col, hero.row]);
+    for (const [col, row] of before) {
+      scene.tapCell(col, row);
+      expect(state.cells[indexOf(state, col, row)]?.structureId).toBe('wall');
+    }
+    play(scene, 2000);
+    expect([fallen.hero.col, fallen.hero.row]).toEqual(before[0]);
+    const [dc, dr] = [idle.hero.col - before[1][0], idle.hero.row - before[1][1]];
+    expect(Math.abs(dc) + Math.abs(dr)).toBe(1);
   }, 20000);
 
   it('marks the posts at a tower, and repairs in a break what a fight has damaged', async () => {

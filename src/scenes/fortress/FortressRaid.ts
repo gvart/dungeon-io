@@ -51,6 +51,9 @@ import { spreadApart } from './spreadApart';
 const RAID_INTRO_MS = 2000;
 /** How long the reason for a refused skill is shown, in raid time. */
 const REFUSAL_MS = 2000;
+/** Where the line in the header may reach, the sound button being to its right. */
+const HUD_LEFT = 20;
+const HUD_RIGHT = GAME_WIDTH - 116;
 
 /** Footer during a break: this button, and Build moved aside for it. */
 const NEXT_WAVE = { x: 270, width: 400, height: 96 };
@@ -579,6 +582,9 @@ export class FortressRaid {
       const housed = `${this.stage.heroes.length}/${heroPlaces(state)}`;
       hudText.setText(`Resources ${state.resources}   Level ${state.level}   Heroes ${housed}`);
     }
+    // Beside the sound button, however long the line gets.
+    hudText.setScale(Math.min(1, (HUD_RIGHT - HUD_LEFT) / Math.max(1, hudText.width)));
+    hudText.setX(Math.min(GAME_WIDTH / 2, HUD_RIGHT - hudText.displayWidth / 2));
     this.updateAlert();
 
     footer.back.setVisible(!run);
