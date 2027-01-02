@@ -34,6 +34,8 @@ interface Internals {
   cameras: Phaser.Cameras.Scene2D.CameraManager;
   raiderSprites: Map<string, unknown>;
   heroSprites: Map<string, Phaser.GameObjects.Container>;
+  /** Without art, as here, each structure is a box with a label. */
+  structureLabels: Phaser.GameObjects.Text[];
   footer: Record<'back' | 'raid' | 'build', Button>;
   skillBar: { root: Phaser.GameObjects.Container; buttons: Map<string, Button> };
   gesture: string;
@@ -58,6 +60,7 @@ interface Parts {
   mapInput: { gesture: string; actions?: unknown };
   arrivalPrompt: { isOpen(): boolean };
   handleMapTap(p: { x: number; y: number }): void;
+  labels: Phaser.GameObjects.Text[];
 }
 
 /** The scene with its raid and input parts laid out flat, as {@link Internals}. */
@@ -68,6 +71,9 @@ function flatten(scene: Omit<Internals, 'raid' | 'run'> & Parts): Internals {
     heroWorld: scene.heroWorld,
     hudText: scene.hudText,
     heroSprites: scene.heroSprites,
+    get structureLabels() {
+      return scene.labels;
+    },
     cameras: scene.cameras,
     input: scene.input,
     update: (t, dt) => scene.update(t, dt),
@@ -284,6 +290,29 @@ describe('raid in the Fortress scene', () => {
     const layer = sprites[0].parentContainer;
     const order = (layer.list as Phaser.GameObjects.Container[]).map((s) => s.y);
     expect(order).toEqual([...order].sort((y1, y2) => y1 - y2));
+  }, 20000);
+
+  it('keeps heroes and raiders in front of a structure finished in a break', async () => {
+    const scene = await boot(true);
+    scene.beginRaid();
+    winWave(scene);
+    const { state } = scene;
+    const site = state.cells.findIndex((c) => c === null);
+    state.cells[site] = { structureId: 'wall', build: 0.99 };
+    play(scene, 300_000, () => scene.raid!.clockMs > 0 && scene.run!.wave === 2);
+    expect(state.cells[site]!.build).toBeUndefined();
+
+    const hero = [...scene.heroSprites.values()][0];
+    const raider = [...scene.raiderSprites.values()][0] as Phaser.GameObjects.Container;
+    const map = hero.parentContainer.parentContainer;
+    const [structures, raiders, heroes] = [
+      scene.structureLabels[0].parentContainer,
+      raider.parentContainer,
+      hero.parentContainer,
+    ].map((layer) => map.getIndex(layer));
+    expect(structures).toBeGreaterThanOrEqual(0);
+    expect(raiders).toBeGreaterThan(structures);
+    expect(heroes).toBeGreaterThan(raiders);
   }, 20000);
 
   it('keeps the heroes in view until the player moves the map', async () => {

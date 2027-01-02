@@ -71,7 +71,8 @@ export class FortressScene extends BaseScene {
   private selection: BuildSelection = { mode: 'none' };
 
   private mapLayer!: Phaser.GameObjects.Container;
-  /** Parts of the map layer: raiders are drawn under the heroes. */
+  /** Parts of the map layer, from below: structures, raiders, heroes. */
+  private structLayer!: Phaser.GameObjects.Container;
   private raiderLayer!: Phaser.GameObjects.Container;
   private heroLayer!: Phaser.GameObjects.Container;
   private uiLayer!: Phaser.GameObjects.Container;
@@ -140,7 +141,8 @@ export class FortressScene extends BaseScene {
     );
 
     this.structGfx = this.add.graphics().setDepth(10);
-    this.mapLayer.add(this.structGfx);
+    this.structLayer = this.add.container(0, 0, [this.structGfx]);
+    this.mapLayer.add(this.structLayer);
     this.gridGfx = this.add.graphics().setDepth(20).setVisible(false);
     this.mapLayer.add(this.gridGfx);
     this.drawGridLines(mapW, mapH);
@@ -299,7 +301,7 @@ export class FortressScene extends BaseScene {
           } else {
             sprite.setScale(Math.min(size / sprite.width, size / sprite.height));
           }
-          this.mapLayer.add(sprite);
+          this.structLayer.add(sprite);
           this.sprites.push(sprite);
           continue;
         }
@@ -318,7 +320,7 @@ export class FortressScene extends BaseScene {
           })
           .setOrigin(0.5)
           .setDepth(10);
-        this.mapLayer.add(label);
+        this.structLayer.add(label);
         this.labels.push(label);
       }
     }
