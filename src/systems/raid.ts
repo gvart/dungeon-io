@@ -194,7 +194,15 @@ function startCells(
 /** Whether there is a finished stronghold, and a way for raiders to get to it. */
 export function canStartRaid(state: FortressState, terrain: readonly TerrainType[]): boolean {
   const hold = strongholdCell(state);
-  if (hold < 0) return false;
+  return hold >= 0 && hasWayIn(state, terrain, hold);
+}
+
+/** Whether raiders would have a way to a stronghold on this cell, finished or not. */
+export function hasWayIn(
+  state: FortressState,
+  terrain: readonly TerrainType[],
+  hold: number
+): boolean {
   const distance = distancesFrom(state, [hold], isGround(state, terrain));
   return startCells(state, terrain, distance).length > 0;
 }

@@ -18,7 +18,7 @@ import {
 } from '../systems/grid';
 import { generateTerrain, isClearable, terrainAt, type TerrainType } from '../systems/terrain';
 import { loadOrCreateFortress, saveFortress } from '../systems/save';
-import { createStarterRoster, type Hero, idleTask, promote } from '../systems/hero';
+import { createStarterRoster, type Hero, promote } from '../systems/hero';
 import {
   commandAssist,
   commandGather,
@@ -39,7 +39,7 @@ import {
 } from '../systems/recruit';
 import { type HeroWorld, loadHeroes, saveHeroes } from '../systems/heroSave';
 import { hasHeroPlace, noPlaceReason, sendAway } from '../systems/housing';
-import { isShutIn, startCell } from '../systems/startCell';
+import { bringOut, startCell } from '../systems/startCell';
 import { TerrainRenderer } from './fortress/TerrainRenderer';
 import { MapCamera } from './fortress/MapCamera';
 import { HeroSprite } from './fortress/HeroSprite';
@@ -183,12 +183,9 @@ export class FortressScene extends BaseScene {
     if (loaded) {
       this.heroWorld = loaded;
       alignRecruitClock(loaded.recruit, this.simClock);
-      // Older builds could start a hero in a pocket between water and trees.
-      for (const hero of loaded.heroes) {
-        if (!isShutIn(this.state, this.terrain, hero)) continue;
-        const others = loaded.heroes.filter((h) => h !== hero);
-        Object.assign(hero, startCell(this.state, this.terrain, others), { task: idleTask() });
-      }
+      // Older builds could start a hero in a pocket between water and trees, or
+      // leave one behind the stronghold.
+      bringOut(this.state, this.terrain, loaded.heroes);
       // Paths aren't persisted — recompute them for any in-progress task.
       for (const hero of this.heroWorld.heroes) {
         rehydratePath(this.state, this.terrain, hero);
@@ -673,10 +670,11 @@ export class FortressScene extends BaseScene {
     saveFortress(this.state);
   }
 
-  /** Whoever stands where something was just built steps aside. */
+  /** Whoever stands where something was just built steps aside, and nobody is cut off. */
   private makeRoom(col: number, row: number): void {
     const heroes = this.heroWorld.heroes.filter((h) => !this.raid.isOut(h));
     stepAside(this.state, this.terrain, heroes, col, row);
+    bringOut(this.state, this.terrain, heroes);
     saveHeroes(this.heroWorld);
   }
 
@@ -705,7 +703,10 @@ export class FortressScene extends BaseScene {
         if (changed) this.makeRoom(col, row);
       } else if (this.selection.mode === 'clear') {
         changed = clearObstacle(this.state, this.terrain, col, row);
-        if (changed) this.terrainView.eraseCell(col, row);
+        if (changed) {
+          this.terrainView.eraseCell(col, row);
+          this.makeRoom(col, row); // it may open the way in for raiders
+        }
       } else if (this.selection.mode === 'remove') {
         changed = removeStructure(this.state, col, row);
       }
