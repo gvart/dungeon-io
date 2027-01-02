@@ -172,6 +172,7 @@ export class FortressScene extends BaseScene {
     this.buildUi();
     this.updateHud();
     this.syncHeroes();
+    this.raid.resume();
     if (data.startRun) this.raid.begin();
   }
 

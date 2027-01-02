@@ -1,0 +1,89 @@
+/**
+ * The run under way, in a save of its own: small, versioned, and apart from the
+ * fortress and the heroes, so that a broken one costs nothing but the run.
+ *
+ * It is written once, as a break begins, and holds what the next wave starts from.
+ * Nothing in it changes until the next break, so a page reloaded in the middle of a
+ * wave goes back to the break before it, and no time or reward counts twice.
+ */
+
+import { isBreak, runFelled, type RunState } from './waves';
+
+export const RUN_SAVE_KEY = 'fortgion.run.v1';
+const RUN_SAVE_VERSION = 1;
+
+/** How a hero came out of the last wave. */
+export interface SavedFighter {
+  id: string;
+  hp: number;
+  morale: number;
+  fled: boolean;
+}
+
+export interface SavedRun {
+  seed: number;
+  /** The wave before the break. */
+  wave: number;
+  beaten: number;
+  felled: number;
+  clockMs: number;
+  fighters: SavedFighter[];
+}
+
+function isCount(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0;
+}
+
+function isSavedFighter(v: unknown): v is SavedFighter {
+  if (typeof v !== 'object' || v === null) return false;
+  const { id, hp, morale, fled } = v as Record<string, unknown>;
+  return typeof id === 'string' && isCount(hp) && isCount(morale) && typeof fled === 'boolean';
+}
+
+/** Keep a run that has just come to a break. */
+export function saveRun(run: RunState): void {
+  if (!isBreak(run)) return;
+  const saved: SavedRun = {
+    seed: run.seed,
+    wave: run.wave,
+    beaten: run.beaten,
+    felled: runFelled(run),
+    clockMs: run.clockMs,
+    fighters: run.raid.fighters.map(({ hero, hp, morale, fled }) => ({
+      id: hero.id,
+      hp: Math.max(0, hp),
+      morale,
+      fled,
+    })),
+  };
+  try {
+    localStorage.setItem(RUN_SAVE_KEY, JSON.stringify({ v: RUN_SAVE_VERSION, ...saved }));
+  } catch {
+    // Storage full or blocked: an older break must not come back in place of this one.
+    clearRun();
+  }
+}
+
+/** The run that was under way, or null if there is none that can be read. */
+export function loadRun(): SavedRun | null {
+  try {
+    const data: unknown = JSON.parse(localStorage.getItem(RUN_SAVE_KEY) ?? 'null');
+    if (typeof data !== 'object' || data === null) return null;
+    const { v, seed, wave, beaten, felled, clockMs, fighters } = data as Record<string, unknown>;
+    if (v !== RUN_SAVE_VERSION) return null;
+    if (![seed, wave, beaten, felled, clockMs].every(isCount)) return null;
+    if (!Number.isInteger(wave) || (wave as number) < 1) return null;
+    if (!Array.isArray(fighters) || !fighters.every(isSavedFighter)) return null;
+    return { seed, wave, beaten, felled, clockMs, fighters } as SavedRun;
+  } catch {
+    return null;
+  }
+}
+
+export function clearRun(): void {
+  try {
+    localStorage.removeItem(RUN_SAVE_KEY);
+  } catch {
+    // Storage blocked: then nothing was kept either.
+  }
+}
