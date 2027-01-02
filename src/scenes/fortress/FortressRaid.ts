@@ -45,6 +45,7 @@ import type { HeroSprite } from './HeroSprite';
 import type { MapCamera } from './MapCamera';
 import { RaiderSprite } from './RaiderSprite';
 import { MAX_STEPS_PER_FRAME, STEP_MS } from './simStep';
+import { SpeedButton } from './SpeedButton';
 import { spreadApart } from './spreadApart';
 
 /** How long the camera shows the arriving raiders before it turns to the heroes. */
@@ -130,6 +131,7 @@ export class FortressRaid {
   private readonly alert: Phaser.GameObjects.Text;
   private readonly nextWave: Button;
   private readonly giveUp: Button;
+  private readonly speed: SpeedButton;
   /** How long "Give up" has been asking "Really?"; null while it does not. */
   private askedForMs: number | null = null;
   private readonly buildX: number;
@@ -179,8 +181,16 @@ export class FortressRaid {
       variant: 'secondary',
       onClick: () => this.tapGiveUp(),
     }).setVisible(false);
+    this.speed = new SpeedButton(scene);
     this.buildX = stage.footer.build.x;
-    uiLayer.add([this.skillBar.root, this.nextWave, this.giveUp, this.hint, this.alert]);
+    uiLayer.add([
+      this.skillBar.root,
+      this.nextWave,
+      this.giveUp,
+      this.speed.root,
+      this.hint,
+      this.alert,
+    ]);
   }
 
   /** Whether a run is under way, breaks included. */
@@ -195,11 +205,11 @@ export class FortressRaid {
 
   /** Whether a touch lands on a button that lies over the map. */
   isOverButton(p: Point): boolean {
-    return (
+    const overGiveUp =
       this.giveUp.visible &&
       Math.abs(p.x - GIVE_UP.x) <= GIVE_UP.width / 2 &&
-      Math.abs(p.y - GIVE_UP.y) <= GIVE_UP.height / 2
-    );
+      Math.abs(p.y - GIVE_UP.y) <= GIVE_UP.height / 2;
+    return overGiveUp || this.speed.contains(p);
   }
 
   /** Whether a raid could begin now. */
@@ -330,8 +340,10 @@ export class FortressRaid {
     const { run } = this;
     if (!run || run.over) return;
     this.tickGiveUp(dt);
-    if (this.following && this.isFighting()) this.followFight(run.raid, dt);
-    this.acc = Math.min(this.acc + dt, STEP_MS * MAX_STEPS_PER_FRAME);
+    // Faster means more steps, never longer ones, so the same fight ends the same.
+    const { speed } = this.speed;
+    if (this.following && this.isFighting()) this.followFight(run.raid, dt * speed);
+    this.acc = Math.min(this.acc + dt * speed, STEP_MS * MAX_STEPS_PER_FRAME * speed);
     if (this.acc < STEP_MS) return;
     const { wave } = run;
     while (this.acc >= STEP_MS) {
@@ -578,6 +590,7 @@ export class FortressRaid {
       .setEnabled(!!run && run.breakLeftMs <= WAVES.breakMs - NEXT_WAVE_LOCK_MS);
     this.giveUp.setVisible(!!run);
     this.skillBar.setVisible(fighting);
+    this.speed.setFighting(fighting);
     if (run && fighting) {
       const { raid } = run;
       for (const id of FORTRESS_SKILL_IDS) this.skillBar.setCooldown(id, skillCooldownMs(raid, id));

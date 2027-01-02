@@ -72,8 +72,9 @@ const RAIDER: Box[] = [
   limb('legRight', 0.22, [0.13, 0, 0], [0.18, 0.22, 0.2], '#ink'),
   box([0, 0.2, 0], [0.5, 0.36, 0.32], '#theirsDeep'),
   box([0, 0.2, 0.165], [0.5, 0.07, 0.02], '#woodDark'),
-  box([0, 0.48, -0.02], [0.6, 0.13, 0.38], '#ink', '#theirsDark'),
-  box([0, 0.58, 0.02], [0.38, 0.3, 0.34], '#theirsDeep', '#theirsDark'),
+  // The camera looks down on them: their bright red lies on top, the dark one on the sides.
+  box([0, 0.48, -0.02], [0.6, 0.13, 0.38], '#theirsDark', '#theirs'),
+  box([0, 0.58, 0.02], [0.38, 0.3, 0.34], '#theirsDeep', '#theirs'),
   box([-0.09, 0.7, 0.195], [0.09, 0.06, 0.01], '#theirsLight'),
   box([0.09, 0.7, 0.195], [0.09, 0.06, 0.01], '#theirsLight'),
   box([-0.25, 0.76, 0.02], [0.14, 0.09, 0.1], '#stoneShine'),
