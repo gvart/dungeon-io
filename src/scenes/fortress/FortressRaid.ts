@@ -19,6 +19,7 @@ import {
 import { isBetterRun, loadBestRun, recordRun, type RunScore } from '../../systems/bestRun';
 import {
   callNextWave,
+  giveUpRun,
   isBreak,
   runFelled,
   type RunState,
@@ -48,12 +49,21 @@ const REFUSAL_MS = 2000;
 const NEXT_WAVE = { x: 270, width: 400, height: 96 };
 const BUILD_X_IN_BREAK = 570;
 
+/** Below the alert, which is two lines high during a break. */
+const GIVE_UP = { x: 124, y: 290, width: 200, height: 84 };
+/** The second tap counts only after this long, so that a double tap ends nothing. */
+const CONFIRM_AFTER_MS = 600;
+/** How long the button asks before it goes back to what it was. */
+const ASK_MS = 3000;
+
 /** What a finished run hands to the Results scene. */
 export interface RunResult {
   run: RunScore;
   /** The best run so far, this one included. */
   best: RunScore;
   isBest: boolean;
+  /** The player ended it; the fortress did not fall. */
+  gaveUp: boolean;
 }
 
 /** What a raid is played on, and the scene's own parts that it uses. */
@@ -81,7 +91,7 @@ export interface RaidHost {
   onStructureBroken(): void;
   /** A wave is over, and a break begins: keep what was earned. */
   onBreak(): void;
-  /** The fortress has fallen. */
+  /** The fortress has fallen, or the player gave up. */
   onRunOver(result: RunResult): void;
   syncHeroes(): void;
   updateHud(): void;
@@ -107,6 +117,9 @@ export class FortressRaid {
   private readonly hint: Phaser.GameObjects.Text;
   private readonly alert: Phaser.GameObjects.Text;
   private readonly nextWave: Button;
+  private readonly giveUp: Button;
+  /** How long "Give up" has been asking "Really?"; null while it does not. */
+  private askedForMs: number | null = null;
   private readonly buildX: number;
   /** Why the last skill was refused, and the raid time until which to say so. */
   private refusal = { text: '', untilMs: 0 };
@@ -146,8 +159,14 @@ export class FortressRaid {
       height: NEXT_WAVE.height,
       onClick: () => this.hurry(),
     }).setVisible(false);
+    this.giveUp = makeButton(scene, {
+      ...GIVE_UP,
+      label: 'Give up',
+      variant: 'secondary',
+      onClick: () => this.tapGiveUp(),
+    }).setVisible(false);
     this.buildX = stage.footer.build.x;
-    uiLayer.add([this.skillBar.root, this.nextWave, this.hint, this.alert]);
+    uiLayer.add([this.skillBar.root, this.nextWave, this.giveUp, this.hint, this.alert]);
   }
 
   /** Whether a run is under way, breaks included. */
@@ -158,6 +177,15 @@ export class FortressRaid {
   /** Whether raiders are being fought right now. */
   isFighting(): boolean {
     return !!this.run && !isBreak(this.run);
+  }
+
+  /** Whether a touch lands on a button that lies over the map. */
+  isOverButton(p: Point): boolean {
+    return (
+      this.giveUp.visible &&
+      Math.abs(p.x - GIVE_UP.x) <= GIVE_UP.width / 2 &&
+      Math.abs(p.y - GIVE_UP.y) <= GIVE_UP.height / 2
+    );
   }
 
   /** The player took over the camera. */
@@ -205,6 +233,28 @@ export class FortressRaid {
     this.showWave(run);
   }
 
+  /** The first tap on "Give up" asks, the second ends the run. */
+  private tapGiveUp(): void {
+    const { run } = this;
+    if (!run || run.over) return;
+    if (this.askedForMs === null) {
+      this.askedForMs = 0;
+      this.giveUp.setLabel('Really?');
+    } else if (this.askedForMs >= CONFIRM_AFTER_MS) {
+      giveUpRun(run, this.stage.state, this.stage.terrain);
+      this.finish(run, true);
+    }
+  }
+
+  /** Stop asking when nobody answers. */
+  private tickGiveUp(dt: number): void {
+    if (this.askedForMs === null) return;
+    this.askedForMs += dt;
+    if (this.askedForMs < ASK_MS) return;
+    this.askedForMs = null;
+    this.giveUp.setLabel('Give up');
+  }
+
   /** A new wave enters: look at it, whatever the player was doing. */
   private showWave(run: RunState): void {
     this.following = true;
@@ -219,6 +269,7 @@ export class FortressRaid {
   update(dt: number): void {
     const { run } = this;
     if (!run || run.over) return;
+    this.tickGiveUp(dt);
     if (this.following && this.isFighting()) this.followFight(run.raid, dt);
     this.acc = Math.min(this.acc + dt, STEP_MS * MAX_STEPS_PER_FRAME);
     if (this.acc < STEP_MS) return;
@@ -253,13 +304,15 @@ export class FortressRaid {
     this.host.onBreak();
   }
 
-  private finish(run: RunState): void {
+  private finish(run: RunState, gaveUp = false): void {
     const score = this.score(run);
     const isBest = score.waves > 0 && (!this.bestBefore || isBetterRun(score, this.bestBefore));
     if (isBest) recordRun(score);
     this.syncRaid(run.raid);
-    this.host.updateHud();
-    this.host.onRunOver({ run: score, best: isBest ? score : (this.bestBefore ?? score), isBest });
+    // After giving up, the screen stays as it is while it fades out.
+    if (!gaveUp) this.host.updateHud();
+    const best = isBest ? score : (this.bestBefore ?? score);
+    this.host.onRunOver({ run: score, best, isBest, gaveUp });
   }
 
   private score(run: RunState): RunScore {
@@ -431,6 +484,7 @@ export class FortressRaid {
     footer.raid.setVisible(!run);
     footer.build.setVisible(!fighting).setX(inBreak ? BUILD_X_IN_BREAK : this.buildX);
     this.nextWave.setVisible(inBreak);
+    this.giveUp.setVisible(!!run);
     this.skillBar.setVisible(fighting);
     if (run && fighting) {
       const { raid } = run;

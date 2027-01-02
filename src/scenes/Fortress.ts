@@ -671,6 +671,7 @@ export class FortressScene extends BaseScene {
 
   private isPointerOverUI(p: Phaser.Input.Pointer): boolean {
     if (p.y < HEADER_BOTTOM || p.y > FOOTER_TOP) return true;
+    if (this.raid.isOverButton(p)) return true;
     if (this.buildPanel.isOpen() && p.y >= PANEL_TOP) return true;
     if (this.heroPanel.isOpen() && p.y >= HERO_PANEL_TOP) return true;
     if (this.arrivalPrompt.isOpen() && p.y >= ARRIVAL_TOP && p.y <= ARRIVAL_BOTTOM) return true;
