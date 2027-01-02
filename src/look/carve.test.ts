@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { below, type Buildable, carve, damaged, damageStep, site, SITE_STEPS } from './carve';
 import { type Box, buildModel, MODELS } from './models';
 
-const BUILDABLE: readonly Buildable[] = ['wall', 'gate', 'tower', 'keep'];
+const BUILDABLE: readonly Buildable[] = ['wall', 'gate', 'tower', 'keep', 'stronghold'];
 const volume = (boxes: readonly Box[]): number =>
   boxes.reduce((sum, { size }) => sum + size[0] * size[1] * size[2], 0);
 const top = (boxes: readonly Box[]): number => Math.max(...boxes.map((b) => b.at[1] + b.size[1]));
@@ -43,7 +43,7 @@ describe('sites and damage', () => {
     expect(built[SITE_STEPS - 1]).toBeLessThan(volume(MODELS[name]));
   });
 
-  it.each([...BUILDABLE, 'stronghold'] as const)('a hurt %s loses more with each step', (name) => {
+  it.each(BUILDABLE)('a hurt %s loses more with each step', (name) => {
     const whole = volume(MODELS[name]);
     const first = volume(damaged(name, 1));
     const second = volume(damaged(name, 2).slice(0, -MODELS.rubble.length));
@@ -61,7 +61,7 @@ describe('sites and damage', () => {
   it('stays light enough for a phone', () => {
     const all = [
       ...BUILDABLE.flatMap((n) => [0, 1, 2].map((step) => site(n, step))),
-      ...([...BUILDABLE, 'stronghold'] as const).flatMap((n) => [damaged(n, 1), damaged(n, 2)]),
+      ...BUILDABLE.flatMap((n) => [damaged(n, 1), damaged(n, 2)]),
     ];
     for (const boxes of all) expect(buildModel(boxes).index.length / 3).toBeLessThanOrEqual(450);
   });

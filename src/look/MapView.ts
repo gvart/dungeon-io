@@ -393,10 +393,9 @@ const HELPER = new Object3D();
 HELPER.rotation.order = 'YXZ';
 const POSE = new Vector4();
 
-type StructureModel = 'wall' | 'gate' | 'tower' | 'keep' | 'stronghold';
+type StructureModel = Buildable;
 const STRUCTURE_MODELS: readonly StructureModel[] = ['wall', 'gate', 'tower', 'keep', 'stronghold'];
 
-const BUILDABLE: readonly Buildable[] = ['wall', 'gate', 'tower', 'keep'];
 type Crowds = Record<
   | StructureModel
   | RaiderKind
@@ -530,6 +529,7 @@ export class MapView {
       gate: steps('gate'),
       tower: steps('tower'),
       keep: steps('keep'),
+      stronghold: steps('stronghold'),
     };
     const wounds = (name: StructureModel, room = cells): Crowd[] =>
       ([1, 2] as const).map(
@@ -806,6 +806,7 @@ export class MapView {
       gate: perStep(),
       tower: perStep(),
       keep: perStep(),
+      stronghold: perStep(),
     };
     const trees: Placed[] = [];
     const rocks: Placed[] = [];
@@ -821,7 +822,7 @@ export class MapView {
         if (id && STRUCTURE_MODELS.includes(id)) {
           const build = getCell(this.state, col, row)?.build;
           const hurt = damageStep(healthAt(col, row));
-          if (build !== undefined && id !== 'stronghold') {
+          if (build !== undefined) {
             const step = Math.min(SITE_STEPS - 1, Math.floor(build * SITE_STEPS));
             rising[id][step].push({ col, row });
           } else if (hurt > 0) broken[id][hurt - 1].push({ col, row });
@@ -856,7 +857,7 @@ export class MapView {
       this.crowds[id].set(standing[id], put(id));
       this.hurt[id].forEach((crowd, i) => crowd.set(broken[id][i], put(id)));
     }
-    for (const id of BUILDABLE) {
+    for (const id of STRUCTURE_MODELS) {
       this.sites[id].forEach((crowd, step) => crowd.set(rising[id][step], put(id)));
     }
     const grow = ({ col, row }: Placed, at: Object3D): void => {

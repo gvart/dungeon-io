@@ -70,7 +70,7 @@ const FAR = 9;
 export const below = (boxes: readonly Box[], height: number): Box[] =>
   carve(boxes, { from: [-FAR, height, -FAR], to: [FAR, FAR, FAR] });
 
-export type Buildable = 'wall' | 'gate' | 'tower' | 'keep';
+export type Buildable = 'wall' | 'gate' | 'tower' | 'keep' | 'stronghold';
 
 const heightOf = (boxes: readonly Box[]): number =>
   Math.max(...boxes.map((b) => b.at[1] + b.size[1]));
@@ -78,15 +78,27 @@ const heightOf = (boxes: readonly Box[]): number =>
 /** How many steps a site shows before the structure is done. */
 export const SITE_STEPS = 3;
 
+/** The stronghold is wider than its cell, and its scaffold has to stand around it. */
+const WIDE_SCAFFOLD = 1.42;
+const scaffoldOf = (name: Buildable): readonly Box[] => {
+  if (name !== 'stronghold') return MODELS.scaffold;
+  const wider = ([x, y, z]: Vec3): [number, number, number] => [
+    x * WIDE_SCAFFOLD,
+    y * WIDE_SCAFFOLD,
+    z * WIDE_SCAFFOLD,
+  ];
+  return MODELS.scaffold.map((b) => ({ ...b, at: wider(b.at), size: wider(b.size) }));
+};
+
 /** A site: as much of the structure as is built, from the ground up, in its scaffold. */
 export function site(name: Buildable, step: number): Box[] {
   const whole = MODELS[name];
   const built = below(whole, (heightOf(whole) * (step + 0.5)) / SITE_STEPS);
-  return [...built, ...MODELS.scaffold];
+  return [...built, ...scaffoldOf(name)];
 }
 
 /** What blows have taken out of a structure: first at a third of the health lost, then at two. */
-const HOLES: Record<Buildable | 'stronghold', readonly [Block[], Block[]]> = {
+const HOLES: Record<Buildable, readonly [Block[], Block[]]> = {
   wall: [
     [
       { from: [-0.16, 0.5, 0.12], to: [0.2, FAR, FAR] },
@@ -139,7 +151,7 @@ export const damageStep = (health: number): 0 | 1 | 2 =>
   health > 2 / 3 ? 0 : health > 1 / 3 ? 1 : 2;
 
 /** A structure after `hurt` of 2 steps of damage, with rubble at its foot after the second. */
-export function damaged(name: Buildable | 'stronghold', hurt: 1 | 2): Box[] {
+export function damaged(name: Buildable, hurt: 1 | 2): Box[] {
   const left = HOLES[name][hurt - 1].reduce<readonly Box[]>(
     (boxes, hole) => carve(boxes, hole, wound),
     MODELS[name]
