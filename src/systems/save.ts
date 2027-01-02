@@ -16,7 +16,10 @@ import { createInitialFortress, type FortressState, indexOf } from './grid';
 import { randomSeed } from './rng';
 
 export const SAVE_KEY = 'fortgion.save.v3';
-/** Previous save keys, migrated forward on first load. */
+/**
+ * Previous save keys, migrated forward on first load. Version 2 is kept after that,
+ * for an older build, or if the new save should ever be unreadable.
+ */
 const SAVE_KEY_V2 = 'fortgion.save.v2';
 const SAVE_KEY_V1 = 'fortgion.save.v1';
 export const SAVE_VERSION = 3;
@@ -173,7 +176,8 @@ function migrateOlder(): FortressState | null {
     if (raw === null) continue;
     const state = read(raw);
     if (state) saveFortress(state);
-    if (!state || localStorage.getItem(SAVE_KEY) !== null) localStorage.removeItem(key);
+    const moved = localStorage.getItem(SAVE_KEY) !== null;
+    if (!state || (moved && key !== SAVE_KEY_V2)) localStorage.removeItem(key);
     return state;
   }
   return null;
@@ -181,16 +185,17 @@ function migrateOlder(): FortressState | null {
 
 /**
  * Load and rebuild the fortress, or `null` when absent. A corrupt or
- * wrong-version save is cleared so it can't brick future loads. Older saves are
- * migrated forward.
+ * wrong-version save is cleared so it can't brick future loads, and an older one
+ * steps in if there is one. Older saves are migrated forward.
  */
 export function loadFortress(): FortressState | null {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
     if (raw === null) return migrateOlder();
     const state = parseSave(raw);
-    if (state === null) clearSave();
-    return state;
+    if (state) return state;
+    clearSave();
+    return migrateOlder();
   } catch {
     return null; // storage unavailable
   }
