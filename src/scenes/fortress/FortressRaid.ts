@@ -17,6 +17,7 @@ import {
   startRaid,
   tickRaid,
 } from '../../systems/raid';
+import { heroPlaces } from '../../systems/housing';
 import { randomSeed } from '../../systems/rng';
 import type { TerrainType } from '../../systems/terrain';
 import type { Button } from '../../ui/Button';
@@ -322,7 +323,8 @@ export class FortressRaid {
       const time = `${Math.floor(clock / 60)}:${String(clock % 60).padStart(2, '0')}`;
       hudText.setText(`Raiders left: ${raidersLeft(raid)}    Time: ${time}`);
     } else {
-      hudText.setText(`Resources: ${state.resources}    Level: ${state.level}`);
+      const housed = `${this.stage.heroes.length}/${heroPlaces(state)}`;
+      hudText.setText(`Resources ${state.resources}   Level ${state.level}   Heroes ${housed}`);
     }
     const occupation = raid && !raid.outcome ? occupationLeftMs(raid) : null;
     this.alert.setText(
