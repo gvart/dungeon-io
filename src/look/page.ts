@@ -313,7 +313,8 @@ class StyleTest implements HudPort {
   }
 
   private number(at: Point, what: Omit<NumberAt, 'x' | 'y'>): void {
-    this.hud.showNumber({ ...what, ...this.view.screenAt(at.x, 1.7, at.z) });
+    // Clear of the health bar, which says more.
+    this.hud.showNumber({ ...what, ...this.view.screenAt(at.x, 2.15, at.z) });
   }
 
   private age(dtMs: number): void {
