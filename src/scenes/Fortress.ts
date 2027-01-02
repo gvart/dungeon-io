@@ -733,7 +733,7 @@ export class FortressScene extends BaseScene {
 
   /** Whoever stands where something was just built steps aside. */
   private makeRoom(col: number, row: number): void {
-    const heroes = this.heroWorld.heroes.filter((h) => !this.raid.hasFallen(h));
+    const heroes = this.heroWorld.heroes.filter((h) => !this.raid.isOut(h));
     stepAside(this.state, this.terrain, heroes, col, row);
     saveHeroes(this.heroWorld);
   }
