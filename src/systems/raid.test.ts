@@ -10,6 +10,7 @@ import {
   type RaidEvent,
   type RaidState,
   raidersLeft,
+  raidRoute,
   skillCooldownMs,
   startRaid,
   tickRaid,
@@ -109,6 +110,48 @@ describe('starting a raid', () => {
     expect(new Set(cells).size).toBe(5);
     const farthest = Math.max(...raid.distance.filter((d) => d < Infinity));
     expect(raid.distance[cells[0]]).toBe(farthest);
+  });
+});
+
+describe('the way raiders will come', () => {
+  /** The cells the first raider stands on, until it is at the stronghold. */
+  function walked(state: FortressState, terrain: TerrainType[]): number[] {
+    const raid = startRaid(state, terrain, [hero('far', 0, 0)], 1, band(1))!;
+    const [raider] = raid.raiders;
+    raid.fighters[0].hp = 0; // nobody to fight or to hunt
+    const cells = [indexOf(state, raider.col, raider.row)];
+    for (let t = 0; t < 300_000 && raid.distance[cells.at(-1)!] > 1; t += TICK) {
+      tickRaid(raid, state, terrain, TICK);
+      const cell = indexOf(state, raider.col, raider.row);
+      if (cell !== cells.at(-1)) cells.push(cell);
+    }
+    return cells;
+  }
+
+  it('is exactly what the first raider walks, through walls as well', () => {
+    for (let seed = 1; seed <= 8; seed++) {
+      const state = createInitialFortress(seed);
+      const terrain = generateTerrain(seed, state.cols, state.rows);
+      const hold = state.cells.findIndex(
+        (_, i) => i > 180 && isWalkable(state, terrain, i % state.cols, Math.floor(i / state.cols))
+      );
+      state.cells[hold] = { structureId: 'stronghold' };
+      const open = raidRoute(state, terrain);
+      if (open.length === 0) continue;
+      state.cells[open[Math.floor(open.length / 2)]] = { structureId: 'wall' };
+      const route = raidRoute(state, terrain);
+      expect(route).toEqual(open);
+      expect(route.length).toBeGreaterThanOrEqual(RAID_RULES.minApproach);
+      expect(walked(state, terrain)).toEqual(route);
+    }
+    expect.hasAssertions();
+  });
+
+  it('is unknown where no raid can come', () => {
+    const { state, terrain } = field();
+    expect(raidRoute(state, terrain).length).toBeGreaterThan(0);
+    state.cells[indexOf(state, HOLD.col, HOLD.row)] = { structureId: 'stronghold', build: 0.5 };
+    expect(raidRoute(state, terrain)).toEqual([]);
   });
 });
 

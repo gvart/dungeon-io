@@ -42,6 +42,7 @@ import { isShutIn, startCell } from '../systems/startCell';
 import { TerrainRenderer } from './fortress/TerrainRenderer';
 import { MapCamera } from './fortress/MapCamera';
 import { HeroSprite } from './fortress/HeroSprite';
+import { RaidersWay } from './fortress/RaidersWay';
 import { StructureMarks } from './fortress/StructureMarks';
 import { CELL, cellCenter, PAWN_RADIUS, stepPos } from './fortress/cells';
 import { FortressRaid } from './fortress/FortressRaid';
@@ -85,6 +86,7 @@ export class FortressScene extends BaseScene {
   private structGfx!: Phaser.GameObjects.Graphics;
   private gridGfx!: Phaser.GameObjects.Graphics;
   private marks!: StructureMarks;
+  private raidersWay!: RaidersWay;
   private sprites: Phaser.GameObjects.Image[] = [];
   private labels: Phaser.GameObjects.Text[] = [];
 
@@ -146,7 +148,8 @@ export class FortressScene extends BaseScene {
     this.structGfx = this.add.graphics().setDepth(10);
     this.structLayer = this.add.container(0, 0, [this.structGfx]);
     this.marks = new StructureMarks(this, this.state, this.terrain);
-    this.mapLayer.add([this.structLayer, this.marks.root]);
+    this.raidersWay = new RaidersWay(this, this.state, this.terrain);
+    this.mapLayer.add([this.raidersWay.root, this.structLayer, this.marks.root]);
     this.gridGfx = this.add.graphics().setDepth(20).setVisible(false);
     this.mapLayer.add(this.gridGfx);
     this.drawGridLines(mapW, mapH);
@@ -253,6 +256,7 @@ export class FortressScene extends BaseScene {
   }
 
   private redrawStructures(): void {
+    this.raidersWay.markStale();
     this.structGfx.clear();
     this.labels.forEach((t) => t.destroy());
     this.labels = [];
@@ -324,6 +328,9 @@ export class FortressScene extends BaseScene {
     if (!this.heroWorld) return;
     if (this.raid.isActive()) this.raid.update(dt);
     this.marks.sync(this.heroPanel.armedCommand() === 'guard');
+    this.raidersWay.show(
+      !this.raid.isFighting() && (this.raid.isActive() || this.buildPanel.isOpen())
+    );
     if (this.raid.isFighting()) {
       this.acc = 0; // the world stands still meanwhile
       return;
@@ -345,6 +352,7 @@ export class FortressScene extends BaseScene {
       });
       for (const idx of result.depletedCells) {
         this.terrainView.eraseCell(idx % this.state.cols, Math.floor(idx / this.state.cols));
+        this.raidersWay.markStale();
       }
       if (!inRun) tickRecruit(this.heroWorld.recruit, this.state, this.simClock);
       steps++;

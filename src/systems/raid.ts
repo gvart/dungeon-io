@@ -199,6 +199,32 @@ export function canStartRaid(state: FortressState, terrain: readonly TerrainType
   return startCells(state, terrain, distance).length > 0;
 }
 
+/** The cell a raider steps to next on the way `distance` leads, if there is any. */
+function nextOnWay(
+  state: FortressState,
+  distance: readonly number[],
+  cell: number
+): number | undefined {
+  return neighborCells(state, cell).find((c) => distance[c] === distance[cell] - 1);
+}
+
+/**
+ * The cells raiders will walk, from where the first one enters to the last one
+ * before the stronghold. Empty if {@link canStartRaid} is false.
+ */
+export function raidRoute(state: FortressState, terrain: readonly TerrainType[]): number[] {
+  const hold = strongholdCell(state);
+  if (hold < 0) return [];
+  const distance = distancesFrom(state, [hold], isGround(state, terrain));
+  const route: number[] = [];
+  let cell: number | undefined = startCells(state, terrain, distance)[0];
+  while (cell !== undefined && cell !== hold) {
+    route.push(cell);
+    cell = nextOnWay(state, distance, cell);
+  }
+  return route;
+}
+
 /** Start a raid, or return null if {@link canStartRaid} is false. */
 export function startRaid(
   state: FortressState,
@@ -662,7 +688,7 @@ function tickRaider(
     return; // at the stronghold, and no hero in reach: hold it
   }
   const distance = hunt ? toHeroes() : raid.distance;
-  const next = neighborCells(state, at).find((c) => distance[c] === distance[at] - 1);
+  const next = nextOnWay(state, distance, at);
   if (next === undefined) return;
   if (state.cells[next]) {
     if (raider.cooldownMs > 0) return;
