@@ -24,6 +24,8 @@ interface Internals {
   raid: RaidState | null;
   run: RunState | null;
   nextWave: Button;
+  giveUp: Button;
+  overUi(p: { x: number; y: number }): boolean;
   arrivalOpen(): boolean;
   tapCell(col: number, row: number): void;
   selection: { mode: string };
@@ -49,6 +51,7 @@ interface Parts {
   raid: {
     run: RunState | null;
     nextWave: Button;
+    giveUp: Button;
     hint: Phaser.GameObjects.Text;
     alert: Phaser.GameObjects.Text;
     following: boolean;
@@ -60,6 +63,7 @@ interface Parts {
   mapInput: { gesture: string; actions?: unknown };
   arrivalPrompt: { isOpen(): boolean };
   handleMapTap(p: { x: number; y: number }): void;
+  isPointerOverUI(p: { x: number; y: number }): boolean;
   labels: Phaser.GameObjects.Text[];
 }
 
@@ -87,6 +91,8 @@ function flatten(scene: Omit<Internals, 'raid' | 'run'> & Parts): Internals {
       return part.run;
     },
     nextWave: part.nextWave,
+    giveUp: part.giveUp,
+    overUi: (p) => scene.isPointerOverUI(p),
     arrivalOpen: () => scene.arrivalPrompt.isOpen(),
     tapCell: (col, row) => {
       const camera = scene.cameras.main;
@@ -171,6 +177,11 @@ async function boot(withStronghold: boolean): Promise<Internals> {
 function tap(button: Button): void {
   button.emit('pointerdown');
   button.emit('pointerup', { x: button.x, y: button.y });
+}
+
+/** What a button says. */
+function labelOf(button: Button): string {
+  return (button as unknown as { label: { text: string } }).label.text;
 }
 
 /** Beat the wave under way at once. */
@@ -373,6 +384,7 @@ describe('raid in the Fortress scene', () => {
     for (const f of scene.raid!.fighters) f.hp = 0;
     play(scene, 200_000, () => scene.run!.over);
     const texts = await results();
+    expect(texts).toContain('The fortress has fallen');
     expect(texts).toContain('A new best run!');
     expect(texts.some((t) => /^1 wave, \d+:\d\d$/.test(t))).toBe(true);
     expect(loadBestRun()!.waves).toBe(1);
@@ -382,6 +394,104 @@ describe('raid in the Fortress scene', () => {
     const again = flatten(game.scene.getScene('Fortress') as unknown as Internals & Parts);
     expect(again.run).toMatchObject({ wave: 1, beaten: 0, over: false });
     expect(again.raid!.fighters.every((f) => f.hp === f.maxHp)).toBe(true);
+  }, 20000);
+
+  it('gives up in a fight only on a second, later tap', async () => {
+    const scene = await boot(true);
+    expect(scene.giveUp.visible).toBe(false);
+    scene.beginRaid();
+    winWave(scene);
+    play(scene, 1000);
+    tap(scene.nextWave);
+    const { resources } = scene.state;
+    const [walker] = scene.raid!.fighters;
+    walker.step = { to: 0, frac: 0.5 } as typeof walker.step;
+    tap(scene.giveUp);
+    expect(labelOf(scene.giveUp)).toBe('Really?');
+    tap(scene.giveUp); // a double tap
+    play(scene, 500);
+    tap(scene.giveUp);
+    expect(scene.run!.over).toBe(false);
+    expect(scene.raid!.clockMs).toBe(500); // the fight goes on
+    play(scene, 100);
+    tap(scene.giveUp);
+    expect(scene.run).toMatchObject({ over: true, wave: 2, beaten: 1 });
+    expect(walker.step).toBeNull();
+    const texts = await results();
+    expect(texts).toContain('You gave up the run');
+    expect(texts).toContain('A new best run!');
+    expect(loadBestRun()!.waves).toBe(1);
+    expect(loadFortress()!.resources).toBe(resources);
+  }, 20000);
+
+  it('stops asking by itself after 3 s', async () => {
+    const scene = await boot(true);
+    scene.beginRaid();
+    tap(scene.giveUp);
+    play(scene, 2900);
+    expect(labelOf(scene.giveUp)).toBe('Really?');
+    play(scene, 100);
+    expect(labelOf(scene.giveUp)).toBe('Give up');
+    tap(scene.giveUp);
+    expect(labelOf(scene.giveUp)).toBe('Really?');
+    expect(scene.run!.over).toBe(false);
+  }, 20000);
+
+  it('gives up in a break, which keeps the wave just beaten', async () => {
+    const scene = await boot(true);
+    scene.beginRaid();
+    winWave(scene);
+    expect(scene.giveUp.visible).toBe(true);
+    tap(scene.giveUp);
+    play(scene, 600);
+    tap(scene.giveUp);
+    expect(scene.run).toMatchObject({ over: true, wave: 1, beaten: 1 });
+    expect(await results()).toContain('You gave up the run');
+    expect(loadBestRun()!.waves).toBe(1);
+  }, 20000);
+
+  it('shows the fall, once, when the answer to "Really?" comes just too late', async () => {
+    const scene = await boot(true);
+    scene.beginRaid();
+    for (const f of scene.raid!.fighters) f.hp = 0;
+    play(scene, 200_000, () => scene.raid!.occupiedMs > 29_000);
+    tap(scene.giveUp);
+    play(scene, 2000, () => scene.run!.over);
+    expect(scene.raid!.outcome).toBe('lost');
+    const shown = vi.spyOn(ResultsScene.prototype, 'create');
+    tap(scene.giveUp);
+    const texts = await results();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(shown).toHaveBeenCalledTimes(1);
+    shown.mockRestore();
+    expect(texts).toContain('The fortress has fallen');
+    expect(texts).not.toContain('You gave up the run');
+  }, 20000);
+
+  it('makes no best run of giving up in the first wave', async () => {
+    const scene = await boot(true);
+    scene.beginRaid();
+    tap(scene.giveUp);
+    play(scene, 600);
+    tap(scene.giveUp);
+    const texts = await results();
+    expect(texts).toContain('You gave up the run');
+    expect(texts).toContain('none yet');
+    expect(loadBestRun()).toBeNull();
+  }, 20000);
+
+  it('keeps a touch on "Give up" from the map, and leaves the map beside it free', async () => {
+    const scene = await boot(true);
+    const { x, y } = scene.giveUp;
+    expect(scene.overUi({ x, y })).toBe(false); // not there outside a run
+    scene.beginRaid();
+    expect(scene.overUi({ x: x + 99, y: y - 41 })).toBe(true);
+    expect(scene.overUi({ x: x + 110, y })).toBe(false);
+    expect(scene.overUi({ x, y: y + 50 })).toBe(false);
+    // Clear of the two lines that a break shows above it.
+    winWave(scene);
+    const text = scene.raidAlert.getBounds();
+    expect(text.bottom).toBeLessThan(y - 42);
   }, 20000);
 
   it('swaps the footer for the skills in a fight, and for the next wave in a break', async () => {
