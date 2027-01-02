@@ -24,6 +24,7 @@ import {
   commandGather,
   commandGuard,
   commandMove,
+  describeTask,
   type GatherNode,
   rehydratePath,
   tickWorld,
@@ -435,9 +436,22 @@ export class FortressScene extends BaseScene {
 
   private selectHero(hero: Hero): void {
     this.selectedHeroId = hero.id;
-    this.heroPanel.setMaySendAway(!this.raid.isActive() && this.heroWorld.heroes.length > 1);
     this.heroPanel.open(hero);
+    this.syncDuty();
     this.syncHeroes();
+  }
+
+  /** Tell the hero panel what its hero can do at this moment of a run. */
+  private syncDuty(): void {
+    const hero = this.selectedHero();
+    if (!hero) return;
+    const last = this.heroWorld.heroes.length === 1 ? 'last hero' : null;
+    const fallen = this.raid.hasFallen(hero);
+    this.heroPanel.setDuty({
+      fallen,
+      canWork: !this.raid.isFighting(),
+      staysBecause: this.raid.isActive() ? 'not in a run' : last,
+    });
   }
 
   private deselectHero(): void {
@@ -496,6 +510,7 @@ export class FortressScene extends BaseScene {
     this.uiLayer.add(this.buildPanel.root);
 
     this.heroPanel = new HeroPanel(this, {
+      describe: (hero) => describeTask(this.state, hero, this.raid.isFighting()),
       onCommand: () => {
         // Arming a command closes the build panel so the next tap aims it.
         if (this.buildPanel.isOpen()) this.toggleBuild();
@@ -562,16 +577,15 @@ export class FortressScene extends BaseScene {
         onWave: () => {
           if (this.buildPanel.isOpen()) this.toggleBuild();
           this.arrivalPrompt.hide();
-          this.heroPanel.setMaySendAway(false);
-          this.heroPanel.setWorkEnabled(false);
+          this.syncDuty();
           this.saveAll();
         },
         onTicked: () => {
-          if (this.heroPanel.isOpen()) this.heroPanel.refresh();
+          this.syncDuty();
         },
         onStructureBroken: () => this.structuresChanged(),
         onBreak: () => {
-          this.heroPanel.setWorkEnabled(true);
+          this.syncDuty();
           this.saveAll();
         },
         onRunOver: (result) => {
@@ -608,7 +622,7 @@ export class FortressScene extends BaseScene {
     if (!hero) return;
     Object.assign(hero, startCell(this.state, this.terrain, this.heroWorld.heroes));
     this.heroWorld.heroes.push(hero);
-    this.heroPanel.setMaySendAway(true);
+    this.syncDuty();
     const sprite = new HeroSprite(this, hero, PAWN_RADIUS, this.heroAppearance.frameFor(hero.id));
     this.heroLayer.add(sprite);
     this.heroSprites.set(hero.id, sprite);

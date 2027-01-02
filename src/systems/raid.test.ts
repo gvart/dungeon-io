@@ -297,6 +297,27 @@ describe('heroes', () => {
     expect(met).toBe(true);
   });
 
+  it('go to help a friend under attack within 6 cells, unless they are on guard', () => {
+    /** Whether a hero at the stronghold sets out for a raider beside a friend. */
+    const comes = (apart: number, { guards = false, friendFell = false } = {}): boolean => {
+      const { state, terrain } = field();
+      const own = hero('own', HOLD.col, HOLD.row - 1);
+      const at = { col: own.col, row: own.row - apart };
+      const friend = hero('friend', at.col, at.row - 1);
+      commandGuard(state, terrain, friend, friend.col, friend.row);
+      if (guards) commandGuard(state, terrain, own, own.col, own.row);
+      const raid = startRaid(state, terrain, [own, friend], 1, band(1))!;
+      if (friendFell) raid.fighters[1].hp = 0;
+      Object.assign(raid.raiders[0], at);
+      tickRaid(raid, state, terrain, TICK);
+      return raid.fighters[0].step !== null;
+    };
+    expect(comes(RAID_RULES.helpRange)).toBe(true);
+    expect(comes(RAID_RULES.helpRange + 1)).toBe(false);
+    expect(comes(RAID_RULES.helpRange, { guards: true })).toBe(false);
+    expect(comes(RAID_RULES.helpRange, { friendFell: true })).toBe(false);
+  });
+
   it('on guard stay at the post until a raider is near', () => {
     const { state, terrain } = field();
     const guard = hero('a', HOLD.col, HOLD.row - 1);
@@ -649,3 +670,27 @@ describe('striking over a wall', () => {
     expect(own.task.kind).toBe('idle');
   });
 });
+
+it('saves a hero sent into a group late in a fight, whose friends stand just out of range', () => {
+  // Played by hand once: map 73546312, where up to 170 of 200 such fights were lost.
+  const lost = Array.from({ length: 60 }, (_, seed) => {
+    const state = createInitialFortress(73546312);
+    const terrain = generateTerrain(state.seed, state.cols, state.rows);
+    state.cells[indexOf(state, 8, 12)] = { structureId: 'stronghold' };
+    const heroes = [
+      makePlayerHero('a', 'a', { str: 8, agi: 6, int: 7, vit: 8 }, 8, 13),
+      makePlayerHero('b', 'b', { str: 6, agi: 7, int: 7, vit: 9 }, 8, 11),
+      makePlayerHero('c', 'c', { str: 5, agi: 6, int: 9, vit: 7 }, 7, 12),
+    ];
+    heroes[0].level = 2;
+    const raid = startRaid(state, terrain, heroes, seed)!;
+    while (!raid.outcome) {
+      tickRaid(raid, state, terrain, TICK);
+      if (raid.clockMs === 14_000) castSkill(raid, state, 'volley');
+      if (raid.clockMs === 25_000) castSkill(raid, state, 'rally');
+      if (raid.clockMs === 20_000) commandGuard(state, terrain, heroes[2], 6, 6);
+    }
+    return raid.outcome !== 'won';
+  }).filter(Boolean).length;
+  expect(lost).toBeLessThan(6);
+}, 60_000);

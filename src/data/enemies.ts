@@ -77,6 +77,8 @@ export const RAID_RULES = {
   guardRange: 4,
   /** Heroes without a post go for raiders this close (cells) to the stronghold... */
   defendRange: 5,
+  /** ...or this close to them, when it is at the side of another hero... */
+  helpRange: 6,
   /** ...and wait for them no farther from it than this. */
   gatherRange: 2,
   /** Raiders need a start at least this many steps from the stronghold. */
