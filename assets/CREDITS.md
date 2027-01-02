@@ -44,6 +44,12 @@ license requires it). Record each asset here before committing it.
 > tween. If the file is removed the game falls back to drawn colored discs, so it
 > still builds and runs.
 
+## Sounds
+
+| Asset                        | Source   | Author | License | Notes                                                     |
+| ---------------------------- | -------- | ------ | ------- | --------------------------------------------------------- |
+| `public/assets/sounds/*.mp3` | Own work | Warden | CC0 1.0 | 14 sounds, synthesised by `assets/sounds/make-sounds.mjs` |
+
 ## Approved sources
 
 - [Kenney.nl](https://kenney.nl) — CC0 sprite / UI / audio packs
