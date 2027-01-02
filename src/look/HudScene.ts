@@ -1,14 +1,9 @@
 import Phaser from 'phaser';
 import { FORTRESS_SKILL_IDS, FORTRESS_SKILLS } from '../data/fortressSkills';
-import {
-  addNumber,
-  heightOf,
-  NUMBER_MS,
-  type NumberAt,
-  type RisingNumber,
-  textOf,
-} from './numbers';
+import { NumberLabels } from './NumberLabels';
+import type { NumberAt } from './numbers';
 import { PALETTE } from './palette';
+import { pixelText } from './pixelText';
 
 /**
  * Menus of the style test: pixel font, pixel icons, hard edges. It lies as a
@@ -19,7 +14,6 @@ import { PALETTE } from './palette';
 const ICONS_KEY = 'look-icons';
 /** Places in the icon strip. */
 const ICON = { back: 0, raid: 1, volley: 3, rally: 4, heart: 13, raiders: 15 } as const;
-const FONT = 'Fortgion Pixel';
 const hex = (name: keyof typeof PALETTE): number => parseInt(PALETTE[name].slice(1), 16);
 const SKILL_ICONS: Record<string, number> = { volley: ICON.volley, rally: ICON.rally };
 
@@ -118,20 +112,6 @@ class PixelButton extends Phaser.GameObjects.Container {
   }
 }
 
-/** Sizes in steps of 10: the font is drawn on a grid of ten dots. */
-function pixelText(
-  scene: Phaser.Scene,
-  text: string,
-  size: 20 | 30 | 40,
-  colour: keyof typeof PALETTE
-): Phaser.GameObjects.Text {
-  return scene.add.text(0, 0, text, {
-    fontFamily: `"${FONT}"`,
-    fontSize: `${size}px`,
-    color: PALETTE[colour],
-  });
-}
-
 export class HudScene extends Phaser.Scene {
   private top!: Phaser.GameObjects.Container;
   private raiders!: Phaser.GameObjects.Text;
@@ -143,8 +123,7 @@ export class HudScene extends Phaser.Scene {
   private hintBack!: Phaser.GameObjects.Graphics;
   private hintText!: Phaser.GameObjects.Text;
   private resultText!: Phaser.GameObjects.Text;
-  private numbers: RisingNumber[] = [];
-  private readonly labels = new Map<RisingNumber, Phaser.GameObjects.Text>();
+  private readonly numbers = new NumberLabels(this);
   private touch: { x: number; y: number; moved: boolean } | null = null;
   private pinch = 0;
 
@@ -247,20 +226,7 @@ export class HudScene extends Phaser.Scene {
 
   /** A number that rises from a place on the screen, or counts into the one there. */
   showNumber(at: NumberAt): void {
-    const n = addNumber(this.numbers, at);
-    let label = this.labels.get(n);
-    if (!label) {
-      label = pixelText(this, '', 20, n.colour).setOrigin(0.5).setDepth(-0.5);
-      label.setStroke(PALETTE.ink, 4);
-      this.labels.set(n, label);
-    }
-    label.setText(textOf(n)).setColor(PALETTE[n.colour]);
-    this.placeNumber(n, label);
-  }
-
-  /** Whole pixels only, so that the dots stay square. */
-  private placeNumber(n: RisingNumber, label: Phaser.GameObjects.Text): void {
-    label.setPosition(Math.round(n.x), Math.round(heightOf(n)));
+    this.numbers.show(at);
   }
 
   show(state: HudState): void {
@@ -291,17 +257,7 @@ export class HudScene extends Phaser.Scene {
   }
 
   update(_time: number, dt: number): void {
-    for (const [n, label] of this.labels) {
-      n.ageMs += dt;
-      n.sinceMs += dt;
-      if (n.ageMs < NUMBER_MS) {
-        this.placeNumber(n, label);
-      } else {
-        label.destroy();
-        this.labels.delete(n);
-      }
-    }
-    this.numbers = this.numbers.filter((n) => n.ageMs < NUMBER_MS);
+    this.numbers.age(dt);
     this.port.tick(dt);
   }
 }

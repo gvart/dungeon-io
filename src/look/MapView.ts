@@ -27,7 +27,11 @@ import {
 import { type FortressState, getCell, isCleared } from '../systems/grid';
 import { terrainAt, type TerrainType } from '../systems/terrain';
 import { type BorderCell, borderCells } from './border';
-import { buildModel, type ModelArrays, type ModelName, MODELS, type Skin } from './models';
+import { keepInside, LENS, reachOf, TILT } from './camera';
+import { type Buildable, damaged, damageStep, site, SITE_STEPS } from './carve';
+import { MARK_NAMES, type MarkName, paintMark } from './marks';
+import { type Armour, ARMOURS, type Weapon, WEAPONS } from './gear';
+import { type Box, buildModel, type ModelArrays, MODELS, type Skin } from './models';
 import { type Colour, PALETTE } from './palette';
 import { noise, paint, TEXELS, TEXTURE_NAMES } from './pixelArt';
 
@@ -53,27 +57,68 @@ export interface Pawn {
   /** Progress of falling over, in `[0, 1]`. */
   fallen: number;
   selected: boolean;
+  /** Which of the raiders it is; heroes have none. */
+  kind?: RaiderKind;
+  /** What a hero is working as: then he holds the tool for it instead of his weapon. */
+  work?: Work;
+  weapon?: Weapon;
+  armour?: Armour;
+  /** Share of morale left; without it the bar shows health alone. */
+  morale?: number;
+  /** Keeps the post he stands on. */
+  guard?: boolean;
+  /** About to run away, or running. */
+  alarm?: boolean;
+}
+/** A structure that is not whole, and the share of its health that is left. */
+export interface Hurt {
+  col: number;
+  row: number;
+  health: number;
+}
+export type Work = 'woodcutter' | 'miner' | 'builder';
+type Held = 'blade' | Weapon | Work;
+const HELD: readonly Held[] = ['blade', ...WEAPONS, 'woodcutter', 'miner', 'builder'];
+const heldBy = (hero: Pawn): Held => hero.work ?? hero.weapon ?? 'blade';
+export type RaiderKind = 'raider' | 'runner' | 'brute';
+const RAIDER_KINDS: readonly RaiderKind[] = ['raider', 'runner', 'brute'];
+
+/** A sign on the ground of a cell. */
+export interface Mark {
+  name: MarkName;
+  col: number;
+  row: number;
+  /** In radians; 0 points a `way` toward the camera. */
+  turn?: number;
 }
 
 export interface Arrow {
   x: number;
   y: number;
   z: number;
+  /** Where it flies; without it straight down. */
+  way?: { x: number; y: number; z: number };
 }
 
-const TILT = (47 * Math.PI) / 180;
-const LENS = 28;
+const DOWN = new Vector3(0, -1, 0);
+
 /** Dots per CSS pixel: 1 gives hard pixels on every phone, and little to fill. */
 const DOTS = 1;
 const OUTLINE = 0.042;
 /** Pawns are drawn larger than life, so that a thumb finds them. */
 const PAWN_SIZE = 1.2;
 const STRONGHOLD_SIZE = 1.25;
-/** How far the view may look past the upper end of the map, in cells. */
-const PAST_TOP = 4;
 const WATER_DEPTH = 0.2;
 const MIN_WIDE = 6;
 const MAX_WIDE = 11;
+/** Room for the biggest wave there is: whoever is beyond it would fight unseen. */
+const MOST_RAIDERS = 128;
+const MOST_HEROES = 32;
+/** A volley sends three for each raider it hits. */
+const MOST_ARROWS = MOST_RAIDERS * 3;
+
+/** At most this share of the screen's height counts as covered, above and below. */
+const MOST_COVERED = 0.6;
 
 const skinId = (skin: Skin): number =>
   skin.startsWith('#')
@@ -183,7 +228,8 @@ void main() {
   // two behind one wall stay two, and the sides differ in brightness too.
   c = mix(c, flat_.rgb * (seeThrough ? vLight : 1.0), flat_.a);
   float edge = max(smoothstep(-0.3, -2.4, vWorld.y), 0.45 * smoothstep(far, far - 7.0, vWorld.z));
-  vec2 past = max(-vWorld.xz, vWorld.xz - land);
+  // Slower below, where a tall screen shows much of it.
+  vec2 past = max(-vWorld.xz, (vWorld.xz - land) * vec2(1.0, 0.5));
   edge = max(edge, 0.3 + 0.16 * max(past.x, past.y) - step(max(past.x, past.y), 0.0));
   colour = vec4(mix(c, haze, floor(clamp(edge, 0.0, 1.0) * 8.0) / 8.0), 1.0);
 }`;
@@ -208,14 +254,16 @@ void main() {
 
 /** Health bars: always the same size on the map, always in front. */
 const BAR_VERTEX = /* glsl */ `
-in vec3 bar; // health, side, selected
+in vec4 bar; // health, whose (0 ours, 1 theirs, 2 a structure's), selected, morale or -1
 out vec2 vAt;
-flat out vec3 vBar;
+flat out vec4 vBar;
 void main() {
   vAt = position.xy + 0.5;
   vBar = bar;
   vec4 at = viewMatrix * modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
   at.xy += position.xy * (bar.y > 0.5 ? vec2(0.6, 0.13) : vec2(0.96, 0.2));
+  // Morale is a second line below the first.
+  if (bar.w >= 0.0 && position.y < 0.0) at.y -= 0.11;
   gl_Position = projectionMatrix * at;
 }`;
 const BAR_FRAGMENT = /* glsl */ `
@@ -226,16 +274,59 @@ uniform vec3 paper;
 uniform vec3 ours;
 uniform vec3 theirs;
 uniform vec3 empty;
+uniform vec3 courage;
 in vec2 vAt;
-flat in vec3 vBar;
+flat in vec4 vBar;
 out vec4 colour;
 void main() {
-  bool rim = vAt.x < 0.05 || vAt.x > 0.95 || vAt.y < 0.24 || vAt.y > 0.76;
+  // Counted from the upper edge, in heights of a bar without morale.
+  float down = (1.0 - vAt.y) * (vBar.w < 0.0 ? 1.0 : 1.55);
+  bool second = vBar.w >= 0.0 && down > 1.0;
+  bool rim = vAt.x < 0.05 || vAt.x > 0.95 || down < 0.24 ||
+    (vBar.w < 0.0 ? down > 0.76 : (down > 0.76 && down < 1.0) || down > 1.31);
   bool trouble = vBar.y < 0.5 && vBar.x < 0.35;
-  vec3 full = vBar.y > 0.5 || trouble ? theirs : ours;
-  vec3 c = (vAt.x - 0.05) / 0.9 < vBar.x ? full : empty;
+  vec3 full = vBar.y > 1.5 ? gold : vBar.y > 0.5 || trouble ? theirs : ours;
+  if (second) full = courage;
+  vec3 c = (vAt.x - 0.05) / 0.9 < (second ? vBar.w : vBar.x) ? full : empty;
   colour = vec4(rim ? (vBar.z > 0.5 ? gold : trouble ? paper : ink) : c, 1.0);
 }`;
+
+/** Signs on the ground. Their dots lie in the grid of the ground's own. */
+const MARK_VERTEX = /* glsl */ `
+in float mark;
+out vec2 vAt;
+flat out int vMark;
+void main() {
+  vAt = position.xz + 0.5;
+  vMark = int(mark + 0.5);
+  gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(position, 1.0);
+}`;
+const MARK_FRAGMENT = /* glsl */ `
+precision highp float;
+uniform sampler2D signs;
+uniform bool seeThrough;
+in vec2 vAt;
+flat in int vMark;
+out vec4 colour;
+void main() {
+  ivec2 dot_ = clamp(ivec2(floor(vAt * ${TEXELS}.0)), 0, ${TEXELS - 1});
+  colour = texelFetch(signs, dot_ + ivec2(vMark * ${TEXELS}, 0), 0);
+  if (colour.a < 0.5) discard;
+  if (!seeThrough) return;
+  // Behind something: as hidden figures, one dot in four open. Free cells are too many.
+  if (vMark == ${MARK_NAMES.indexOf('free')}) discard;
+  if (int(gl_FragCoord.x) % 2 == 0 && int(gl_FragCoord.y) % 2 == 0) discard;
+}`;
+
+function flatSquare(): BufferGeometry {
+  const g = new BufferGeometry();
+  g.setAttribute(
+    'position',
+    new Float32BufferAttribute([-0.5, 0, -0.5, -0.5, 0, 0.5, 0.5, 0, 0.5, 0.5, 0, -0.5], 3)
+  );
+  g.setIndex([0, 1, 2, 0, 2, 3]);
+  return g;
+}
 
 function toGeometry(m: ModelArrays): BufferGeometry {
   const g = new BufferGeometry();
@@ -256,13 +347,13 @@ class Crowd {
 
   constructor(
     scene: Scene,
-    model: ModelName,
+    model: readonly Box[],
     private readonly room: number,
     materials: ShaderMaterial[],
     order: number,
     moving = false
   ) {
-    const geometry = toGeometry(buildModel(MODELS[model]));
+    const geometry = toGeometry(buildModel(model));
     this.pose = moving ? new InstancedBufferAttribute(new Float32Array(room * 4), 4) : null;
     if (this.pose) geometry.setAttribute('pose', this.pose);
     materials.forEach((material, i) => {
@@ -289,7 +380,11 @@ class Crowd {
       this.meshes[0].setMatrixAt(i, HELPER.matrix);
       this.pose?.setXYZW(i, POSE.x, POSE.y, POSE.z, POSE.w);
     }
-    for (const mesh of this.meshes) mesh.count = count;
+    for (const mesh of this.meshes) {
+      mesh.count = count;
+      // An empty crowd costs a phone nothing then.
+      mesh.visible = count > 0;
+    }
     this.meshes[0].instanceMatrix.needsUpdate = true;
     if (this.pose) this.pose.needsUpdate = true;
   }
@@ -298,8 +393,23 @@ const HELPER = new Object3D();
 HELPER.rotation.order = 'YXZ';
 const POSE = new Vector4();
 
-type StructureModel = 'wall' | 'gate' | 'tower' | 'keep' | 'stronghold';
+type StructureModel = Buildable;
 const STRUCTURE_MODELS: readonly StructureModel[] = ['wall', 'gate', 'tower', 'keep', 'stronghold'];
+
+type Crowds = Record<
+  | StructureModel
+  | RaiderKind
+  | 'hero'
+  | Held
+  | Armour
+  | 'tree'
+  | 'rock'
+  | 'arrow'
+  | 'alarm'
+  | 'chosen'
+  | 'banner',
+  Crowd
+>;
 
 interface Placed {
   col: number;
@@ -312,16 +422,25 @@ export class MapView {
   private readonly scene = new Scene();
   private readonly camera = new PerspectiveCamera(LENS, 1, 1, 200);
   private readonly skins = createSkins();
-  private readonly crowds: Record<ModelName, Crowd>;
+  private readonly crowds: Crowds;
+  /** For each structure one crowd per step of its building site. */
+  private readonly sites: Record<Buildable, Crowd[]>;
+  /** For each structure one crowd per step of damage. */
+  private readonly hurt: Record<StructureModel, Crowd[]>;
+  private readonly marks: InstancedMesh[];
+  private readonly markNumbers: InstancedBufferAttribute;
   private readonly blots: InstancedMesh;
   private readonly bars: InstancedMesh;
   private readonly barValues: InstancedBufferAttribute;
+  private scarred: readonly Hurt[] = [];
   private readonly border: BorderCell[];
   private readonly fixedBlots: Matrix4[] = [];
   private readonly dusk = new Vector3(1, 1, 1);
   /** Point on the ground in the middle of the screen, and how many cells fit across. */
   private readonly target = new Vector3();
   private wide = 8;
+  /** Shares of the screen's height that bars and panels cover. */
+  private readonly covered = { top: 0, bottom: 0 };
   private width = 1;
   private height = 1;
 
@@ -358,8 +477,22 @@ export class MapView {
       hidden: true,
     });
     const cells = state.cols * state.rows;
-    const fixed = (model: ModelName, room = cells) =>
-      new Crowd(this.scene, model, room, [solid, outline], 1);
+    const fixed = (model: keyof typeof MODELS, room = cells) =>
+      new Crowd(this.scene, MODELS[model], room, [solid, outline], 1);
+    const raiderLayers = [hiddenOutline, hidden('theirs'), pawn, pawnOutline];
+    const raiders = (kind: RaiderKind) =>
+      new Crowd(this.scene, MODELS[kind], MOST_RAIDERS, raiderLayers, 5, true);
+    const heroLayers = [hiddenOutline, hidden('oursLight'), pawn, pawnOutline];
+    // A body and what it holds and wears: one crowd for each, in the same places.
+    const heroes = (kind: 'hero' | Held | Armour) =>
+      new Crowd(this.scene, MODELS[kind], MOST_HEROES, heroLayers, 5.5, true);
+    // The "!" must be read at once, so nothing hides any of it.
+    const alarmLayers = [
+      this.material({ side: BackSide, outline: OUTLINE, flat: 'ink', hidden: true }),
+      this.material({ flat: 'theirs', hidden: true }),
+      solid,
+      outline,
+    ];
     this.crowds = {
       wall: fixed('wall'),
       gate: fixed('gate'),
@@ -368,28 +501,55 @@ export class MapView {
       stronghold: fixed('stronghold', 1),
       tree: fixed('tree', cells + this.border.length),
       rock: fixed('rock'),
-      arrow: new Crowd(this.scene, 'arrow', 64, [solid, outline], 9),
+      arrow: new Crowd(this.scene, MODELS.arrow, MOST_ARROWS, [solid, outline], 9),
       // Each layer of the heroes comes right after the same one of the raiders.
-      raider: new Crowd(
-        this.scene,
-        'raider',
-        64,
-        [hiddenOutline, hidden('theirs'), pawn, pawnOutline],
-        5,
-        true
-      ),
-      hero: new Crowd(
-        this.scene,
-        'hero',
-        32,
-        [hiddenOutline, hidden('oursLight'), pawn, pawnOutline],
-        5.5,
-        true
-      ),
+      raider: raiders('raider'),
+      runner: raiders('runner'),
+      brute: raiders('brute'),
+      hero: heroes('hero'),
+      blade: heroes('blade'),
+      'iron-sword': heroes('iron-sword'),
+      'war-axe': heroes('war-axe'),
+      woodcutter: heroes('woodcutter'),
+      miner: heroes('miner'),
+      builder: heroes('builder'),
+      'leather-armor': heroes('leather-armor'),
+      'plate-armor': heroes('plate-armor'),
+      alarm: new Crowd(this.scene, MODELS.alarm, MOST_HEROES, alarmLayers, 10),
+      chosen: new Crowd(this.scene, MODELS.chosen, 4, [solid, outline], 1),
+      banner: new Crowd(this.scene, MODELS.banner, MOST_HEROES, [solid, outline], 1),
     };
+    const steps = (name: Buildable): Crowd[] =>
+      Array.from(
+        { length: SITE_STEPS },
+        (_, step) => new Crowd(this.scene, site(name, step), cells, [solid, outline], 1)
+      );
+    this.sites = {
+      wall: steps('wall'),
+      gate: steps('gate'),
+      tower: steps('tower'),
+      keep: steps('keep'),
+      stronghold: steps('stronghold'),
+    };
+    const wounds = (name: StructureModel, room = cells): Crowd[] =>
+      ([1, 2] as const).map(
+        (step) => new Crowd(this.scene, damaged(name, step), room, [solid, outline], 1)
+      );
+    this.hurt = {
+      wall: wounds('wall'),
+      gate: wounds('gate'),
+      tower: wounds('tower'),
+      keep: wounds('keep'),
+      stronghold: wounds('stronghold', 1),
+    };
+    this.markNumbers = new InstancedBufferAttribute(new Float32Array(cells), 1);
+    this.marks = this.createMarks(cells);
     this.scene.add(new Mesh(this.buildGround(), this.material({ side: DoubleSide })));
-    this.blots = this.createBlots(cells + this.border.length + 96);
-    this.barValues = new InstancedBufferAttribute(new Float32Array(96 * 3), 3);
+    this.blots = this.createBlots(cells + this.border.length + MOST_RAIDERS + MOST_HEROES);
+    this.barValues = new InstancedBufferAttribute(
+      new Float32Array((cells + MOST_RAIDERS + MOST_HEROES) * 4),
+      4
+    );
     this.bars = this.createBars();
     this.target.set(state.cols / 2, 0, state.rows / 2);
     this.syncStructures();
@@ -516,12 +676,7 @@ export class MapView {
   }
 
   private createBlots(room: number): InstancedMesh {
-    const g = new BufferGeometry();
-    g.setAttribute(
-      'position',
-      new Float32BufferAttribute([-0.5, 0, -0.5, -0.5, 0, 0.5, 0.5, 0, 0.5, 0.5, 0, -0.5], 3)
-    );
-    g.setIndex([0, 1, 2, 0, 2, 3]);
+    const g = flatSquare();
     const mesh = new InstancedMesh(
       g,
       new ShaderMaterial({
@@ -538,6 +693,57 @@ export class MapView {
     mesh.renderOrder = 3;
     this.scene.add(mesh);
     return mesh;
+  }
+
+  /** The signs in plain sight, and the same ones where something stands in front of them. */
+  private createMarks(room: number): InstancedMesh[] {
+    const width = MARK_NAMES.length * TEXELS;
+    const data = new Uint8Array(width * TEXELS * 4);
+    MARK_NAMES.forEach((name, m) => {
+      const pixels = paintMark(name);
+      for (let y = 0; y < TEXELS; y++) {
+        const row = pixels.subarray(y * TEXELS * 4, (y + 1) * TEXELS * 4);
+        data.set(row, (y * width + m * TEXELS) * 4);
+      }
+    });
+    const signs = new DataTexture(data, width, TEXELS);
+    signs.needsUpdate = true;
+    const g = flatSquare();
+    g.setAttribute('mark', this.markNumbers);
+    const material = (hidden: boolean) =>
+      new ShaderMaterial({
+        glslVersion: GLSL3,
+        vertexShader: MARK_VERTEX,
+        fragmentShader: MARK_FRAGMENT,
+        depthFunc: hidden ? GreaterDepth : LessEqualDepth,
+        depthWrite: false,
+        transparent: true,
+        uniforms: { signs: { value: signs }, seeThrough: { value: hidden } },
+      });
+    const meshes = [false, true].map((hidden) => new InstancedMesh(g, material(hidden), room));
+    for (const mesh of meshes) {
+      mesh.instanceMatrix = meshes[0].instanceMatrix;
+      mesh.frustumCulled = false;
+      // Over the shadows, which are see-through, and under everything that moves.
+      mesh.renderOrder = 3.5;
+      mesh.count = 0;
+      this.scene.add(mesh);
+    }
+    return meshes;
+  }
+
+  /** Show these signs on the ground, and no others. */
+  setMarks(marks: readonly Mark[]): void {
+    const count = Math.min(marks.length, this.markNumbers.count);
+    for (let i = 0; i < count; i++) {
+      const { name, col, row, turn = 0 } = marks[i];
+      HELPER.matrix.makeRotationY(turn).setPosition(col + 0.5, 0.016, row + 0.5);
+      this.marks[0].setMatrixAt(i, HELPER.matrix);
+      this.markNumbers.setX(i, MARK_NAMES.indexOf(name));
+    }
+    for (const mesh of this.marks) mesh.count = count;
+    this.marks[0].instanceMatrix.needsUpdate = true;
+    this.markNumbers.needsUpdate = true;
   }
 
   private createBars(): InstancedMesh {
@@ -563,6 +769,7 @@ export class MapView {
           ours: { value: rgb('heal') },
           theirs: { value: rgb('theirsLight') },
           empty: { value: rgb('panelLight') },
+          courage: { value: rgb('oursLight') },
         },
       }),
       this.barValues.count
@@ -573,8 +780,11 @@ export class MapView {
     return mesh;
   }
 
-  /** Put up what stands on the map now; call it when a building or obstacle changes. */
-  syncStructures(): void {
+  /**
+   * Put up what stands on the map now; call it when a building or obstacle changes.
+   * `healthAt` gives the share of health left in a cell; without it all is unhurt.
+   */
+  syncStructures(healthAt: (col: number, row: number) => number = () => 1): void {
     const { cols, rows } = this.state;
     const standing: Record<StructureModel, Placed[]> = {
       wall: [],
@@ -582,6 +792,21 @@ export class MapView {
       tower: [],
       keep: [],
       stronghold: [],
+    };
+    const broken: Record<StructureModel, [Placed[], Placed[]]> = {
+      wall: [[], []],
+      gate: [[], []],
+      tower: [[], []],
+      keep: [[], []],
+      stronghold: [[], []],
+    };
+    const perStep = (): Placed[][] => Array.from({ length: SITE_STEPS }, () => []);
+    const rising: Record<Buildable, Placed[][]> = {
+      wall: perStep(),
+      gate: perStep(),
+      tower: perStep(),
+      keep: perStep(),
+      stronghold: perStep(),
     };
     const trees: Placed[] = [];
     const rocks: Placed[] = [];
@@ -595,7 +820,13 @@ export class MapView {
       for (let col = 0; col < cols; col++) {
         const id = getCell(this.state, col, row)?.structureId as StructureModel | undefined;
         if (id && STRUCTURE_MODELS.includes(id)) {
-          standing[id].push({ col, row });
+          const build = getCell(this.state, col, row)?.build;
+          const hurt = damageStep(healthAt(col, row));
+          if (build !== undefined) {
+            const step = Math.min(SITE_STEPS - 1, Math.floor(build * SITE_STEPS));
+            rising[id][step].push({ col, row });
+          } else if (hurt > 0) broken[id][hurt - 1].push({ col, row });
+          else standing[id].push({ col, row });
           // The sun stands on the left, so the blot sticks out on the right.
           blot(col + 0.16, row + 0.06, id === 'stronghold' ? 1.8 : 1.16);
           continue;
@@ -613,15 +844,21 @@ export class MapView {
       trees.push({ col, row });
       blot(col + 0.1, row + 0.06, 0.96);
     }
-    for (const id of STRUCTURE_MODELS) {
-      this.crowds[id].set(standing[id], ({ col, row }, at) => {
+    const put =
+      (id: StructureModel) =>
+      ({ col, row }: Placed, at: Object3D): void => {
         at.position.set(col + 0.5, 0, row + 0.5);
-        at.scale.y = Math.max(0.2, getCell(this.state, col, row)?.build ?? 1);
         if (id === 'stronghold') at.scale.multiplyScalar(STRONGHOLD_SIZE);
         // A gate between walls above and below it opens to the side.
         const across = getCell(this.state, col, row - 1) && getCell(this.state, col, row + 1);
         if (id === 'gate' && across) at.rotation.y = Math.PI / 2;
-      });
+      };
+    for (const id of STRUCTURE_MODELS) {
+      this.crowds[id].set(standing[id], put(id));
+      this.hurt[id].forEach((crowd, i) => crowd.set(broken[id][i], put(id)));
+    }
+    for (const id of STRUCTURE_MODELS) {
+      this.sites[id].forEach((crowd, step) => crowd.set(rising[id][step], put(id)));
     }
     const grow = ({ col, row }: Placed, at: Object3D): void => {
       at.position.set(
@@ -652,14 +889,49 @@ export class MapView {
       pose.set(swing * 0.75, blow > 0 ? arm : -swing * 0.3, pawn.flash, 0);
     };
     this.crowds.hero.set(heroes, stand);
-    this.crowds.raider.set(raiders, stand);
-    this.crowds.arrow.set(arrows, (a, at) => at.position.set(a.x, a.y, a.z));
+    for (const held of HELD) {
+      this.crowds[held].set(
+        heroes.filter((p) => heldBy(p) === held),
+        stand
+      );
+    }
+    for (const armour of ARMOURS) {
+      this.crowds[armour].set(
+        heroes.filter((p) => p.armour === armour),
+        stand
+      );
+    }
+    const up = heroes.filter((p) => p.fallen === 0);
+    this.crowds.chosen.set(
+      up.filter((p) => p.selected),
+      (p, at) => at.position.set(p.x, 0.02, p.z)
+    );
+    this.crowds.banner.set(
+      up.filter((p) => p.guard && p.walked === null),
+      (p, at) => at.position.set(p.x - 0.4, 0, p.z - 0.34)
+    );
+    this.crowds.alarm.set(
+      up.filter((p) => p.alarm),
+      (p, at) => at.position.set(p.x + 0.66, 1.2, p.z)
+    );
+    for (const kind of RAIDER_KINDS) {
+      this.crowds[kind].set(
+        raiders.filter((p) => (p.kind ?? 'raider') === kind),
+        stand
+      );
+    }
+    this.crowds.arrow.set(arrows, (a, at) => {
+      at.position.set(a.x, a.y, a.z);
+      if (!a.way) return;
+      const way = new Vector3(a.way.x, a.way.y, a.way.z).normalize();
+      at.quaternion.setFromUnitVectors(DOWN, way);
+    });
 
     const pawns = [...heroes, ...raiders];
     let n = 0;
     for (const m of this.fixedBlots) this.blots.setMatrixAt(n++, m);
     for (const p of pawns) {
-      const size = 0.96 * (1 - p.fallen * 0.5);
+      const size = (p.kind === 'brute' ? 1.3 : 0.96) * (1 - p.fallen * 0.5);
       HELPER.matrix.makeScale(size, 1, size * 0.8).setPosition(p.x + 0.06, 0.02, p.z + 0.04);
       this.blots.setMatrixAt(n++, HELPER.matrix);
     }
@@ -669,9 +941,16 @@ export class MapView {
     n = 0;
     const bar = (p: Pawn, side: 0 | 1): void => {
       if (p.health === null || p.fallen > 0) return;
-      this.bars.setMatrixAt(n, HELPER.matrix.identity().setPosition(p.x, 1.5, p.z));
-      this.barValues.setXYZ(n++, p.health, side, p.selected ? 1 : 0);
+      this.bars.setMatrixAt(
+        n,
+        HELPER.matrix.identity().setPosition(p.x, p.kind === 'brute' ? 1.75 : 1.5, p.z)
+      );
+      this.barValues.setXYZW(n++, p.health, side, p.selected ? 1 : 0, p.morale ?? -1);
     };
+    for (const { col, row, health } of this.scarred) {
+      this.bars.setMatrixAt(n, HELPER.matrix.identity().setPosition(col + 0.5, 1.2, row + 0.5));
+      this.barValues.setXYZW(n++, health, 2, 0, -1);
+    }
     // The heroes last, so that no raider's bar ever covers theirs.
     for (const p of raiders) bar(p, 1);
     for (const p of heroes) bar(p, 0);
@@ -679,6 +958,11 @@ export class MapView {
     this.bars.instanceMatrix.needsUpdate = true;
     this.barValues.needsUpdate = true;
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Give these structures a bar, so that it shows at a glance what to mend. */
+  setHurt(hurt: readonly Hurt[]): void {
+    this.scarred = hurt;
   }
 
   /** The light of a raid: 0 is day, 1 is dusk. */
@@ -697,17 +981,10 @@ export class MapView {
   }
 
   private placeCamera(): void {
-    const { cols, rows } = this.state;
-    const halfWide = Math.min(this.wide, cols) / 2;
-    const clamp = (v: number, lo: number, hi: number): number =>
-      lo > hi ? (lo + hi) / 2 : Math.min(hi, Math.max(lo, v));
-    this.target.x = clamp(this.target.x, halfWide - 0.5, cols - halfWide + 0.5);
-    const half = Math.tan((LENS * Math.PI) / 360);
-    const reach = this.wide / 2 / (half * this.camera.aspect);
-    // How much ground lies above the middle of the screen, along the map.
-    const above =
-      reach * (Math.sin(TILT) / Math.tan(TILT - (LENS * Math.PI) / 360) - Math.cos(TILT));
-    this.target.z = clamp(this.target.z, Math.min(above - PAST_TOP, rows - 6), rows - 5);
+    const view = { wide: this.wide, aspect: this.camera.aspect, ...this.covered };
+    const { x, z } = keepInside(this.target, view, this.state.cols, this.state.rows);
+    this.target.set(x, 0, z);
+    const reach = reachOf(view);
     this.camera.position.set(
       this.target.x,
       Math.sin(TILT) * reach,
@@ -753,6 +1030,20 @@ export class MapView {
     if (!before || !after) return;
     this.target.x += before.x - after.x;
     this.target.z += before.z - after.z;
+    this.placeCamera();
+  }
+
+  /**
+   * Go a share of the way toward leaving room for what covers the screen at the top
+   * and at the bottom (CSS pixels), such as an open panel; call it every frame. The
+   * view itself only moves if it would otherwise show too much beyond the map.
+   */
+  leaveRoom(top: number, bottom: number, share = 1): void {
+    const { covered, height } = this;
+    // Before the page knows its size, the screen is a single dot high.
+    const part = (px: number): number => Math.min(MOST_COVERED, px / height);
+    covered.top += (part(top) - covered.top) * share;
+    covered.bottom += (part(bottom) - covered.bottom) * share;
     this.placeCamera();
   }
 

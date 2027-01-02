@@ -62,8 +62,89 @@ const HERO: Box[] = [
   box([-0.3, 0.2, 0.1], [0.1, 0.36, 0.34], '#oursLight', '#oursPale'),
   box([-0.3, 0.33, 0.275], [0.07, 0.1, 0.01], '#paper'),
   limb('arm', 0.52, [0.29, 0.27, 0.02], [0.14, 0.28, 0.18], '#oursPale'),
-  limb('arm', 0.52, [0.29, 0.3, 0.16], [0.2, 0.05, 0.08], '#woodDark'),
-  limb('arm', 0.52, [0.29, 0.34, 0.16], [0.08, 0.5, 0.05], '#paper'),
+];
+
+const held = (at: Vec3, size: Vec3, skin: Skin, top?: Skin): Box =>
+  limb('arm', 0.52, at, size, skin, top);
+const SHAFT = held([0.29, 0.12, 0.17], [0.07, 0.72, 0.07], '#woodDark', '#woodLight');
+
+/** What a hero holds, drawn with his body in the same place: nothing better, or his weapon. */
+const BLADE: Box[] = [
+  held([0.29, 0.3, 0.16], [0.2, 0.05, 0.08], '#woodDark'),
+  held([0.29, 0.34, 0.16], [0.08, 0.5, 0.05], '#paper'),
+];
+const SWORD: Box[] = [
+  held([0.29, 0.2, 0.17], [0.08, 0.12, 0.08], '#woodDark'),
+  held([0.29, 0.31, 0.17], [0.32, 0.07, 0.11], '#goldDark', '#gold'),
+  held([0.29, 0.38, 0.17], [0.13, 0.62, 0.06], '#stoneShine', '#paper'),
+  held([0.29, 1, 0.17], [0.07, 0.1, 0.05], '#paper'),
+];
+const WAR_AXE: Box[] = [
+  held([0.29, 0.06, 0.17], [0.08, 0.96, 0.08], '#woodDark', '#woodLight'),
+  held([0.29, 0.72, 0.17], [0.26, 0.16, 0.12], '#stoneDark', '#stoneLight'),
+  held([0.47, 0.62, 0.17], [0.13, 0.38, 0.1], '#stoneShine', '#paper'),
+  held([0.11, 0.62, 0.17], [0.13, 0.38, 0.1], '#stoneShine', '#paper'),
+  held([0.29, 1.02, 0.17], [0.09, 0.1, 0.09], '#gold', '#goldLight'),
+];
+
+/**
+ * At work a hero holds a tool, whose head tells the task: a blade, two tips, a block.
+ * The heads lie across the arm, or nobody would see their shape from the front.
+ */
+const HATCHET: Box[] = [
+  SHAFT,
+  held([0.41, 0.62, 0.2], [0.2, 0.2, 0.12], '#stoneShine', '#paper'),
+  held([0.53, 0.55, 0.2], [0.09, 0.34, 0.14], '#paper'),
+];
+const PICK: Box[] = [
+  SHAFT,
+  held([0.4, 0.76, 0.18], [0.3, 0.12, 0.13], '#stoneDark', '#stoneLight'),
+  held([0.59, 0.64, 0.18], [0.12, 0.17, 0.11], '#stoneDark', '#stoneLight'),
+  held([0.21, 0.64, 0.24], [0.12, 0.17, 0.11], '#stoneDark', '#stoneLight'),
+];
+const HAMMER: Box[] = [SHAFT, held([0.29, 0.68, 0.17], [0.22, 0.22, 0.4], '#gold', '#goldLight')];
+
+/**
+ * What a hero wears over his body. It stands out further than the outline is wide,
+ * or the outline of the body would show through it in dark slits. The blue badge stays.
+ */
+const LEATHER: Box[] = [
+  box([0, 0.3, 0], [0.54, 0.27, 0.4], '#wood', '#woodLight'),
+  box([0, 0.21, 0], [0.56, 0.1, 0.42], '#woodDark', '#woodLight'),
+  box([0, 0.2, 0.22], [0.15, 0.12, 0.03], '#gold'),
+  box([0, 0.35, 0.205], [0.14, 0.16, 0.02], '#ours'),
+];
+const PLATE: Box[] = [
+  box([0, 0.28, 0], [0.54, 0.3, 0.4], '#stoneShine', '#paper'),
+  box([0, 0.2, 0], [0.57, 0.09, 0.43], '#goldDark', '#gold'),
+  box([0, 0.34, 0.205], [0.14, 0.18, 0.02], '#ours'),
+  box([-0.37, 0.47, 0], [0.24, 0.17, 0.36], '#stoneShine', '#paper'),
+  box([0.37, 0.47, 0], [0.24, 0.17, 0.36], '#stoneShine', '#paper'),
+  box([-0.43, 0.64, 0], [0.1, 0.07, 0.3], '#gold', '#goldLight'),
+  box([0.43, 0.64, 0], [0.1, 0.07, 0.3], '#gold', '#goldLight'),
+];
+
+/** Floats beside a hero who is about to run away. */
+const ALARM: Box[] = [
+  box([0, 0, 0], [0.2, 0.17, 0.1], '#theirs', '#theirsLight'),
+  box([0, 0.36, 0], [0.16, 0.2, 0.1], '#theirs', '#theirsLight'),
+  box([0, 0.56, 0], [0.24, 0.34, 0.1], '#theirs', '#theirsLight'),
+];
+
+/** A golden frame around the feet of the chosen hero, wide enough to show on every side. */
+const CHOSEN: Box[] = [
+  box([0, 0, -0.62], [1.34, 0.06, 0.1], '#gold', '#goldLight'),
+  box([0, 0, 0.62], [1.34, 0.06, 0.1], '#gold', '#goldLight'),
+  box([-0.62, 0, 0], [0.1, 0.06, 1.14], '#gold', '#goldLight'),
+  box([0.62, 0, 0], [0.1, 0.06, 1.14], '#gold', '#goldLight'),
+];
+
+/** Stands in the ground behind a hero who keeps a post. */
+const BANNER: Box[] = [
+  box([0, 0, 0], [0.07, 1.5, 0.07], '#woodDark', '#woodLight'),
+  box([0, 1.5, 0], [0.12, 0.1, 0.12], '#gold', '#goldLight'),
+  box([0.24, 1.04, 0], [0.42, 0.4, 0.06], '#ours', '#oursLight'),
+  box([0.24, 1.12, 0.035], [0.14, 0.24, 0.01], '#paper'),
 ];
 
 /** Raiders are deep red, horn and iron: darker than any ground they stand on. */
@@ -85,6 +166,64 @@ const RAIDER: Box[] = [
   limb('arm', 0.5, [0.33, 0.24, 0.02], [0.14, 0.28, 0.18], '#theirsDeep'),
   limb('arm', 0.5, [0.33, 0.14, 0.17], [0.06, 0.66, 0.06], '#woodDark'),
   limb('arm', 0.5, [0.37, 0.6, 0.17], [0.3, 0.2, 0.08], '#stoneDark', '#stoneLight'),
+];
+
+/** Runners are thin and lean forward: a hood, a scarf behind, a blade in the hand. */
+const RUNNER: Box[] = [
+  limb('legLeft', 0.3, [-0.08, 0, -0.04], [0.12, 0.3, 0.14], '#ink'),
+  limb('legRight', 0.3, [0.08, 0, -0.04], [0.12, 0.3, 0.14], '#ink'),
+  box([0, 0.27, 0], [0.28, 0.16, 0.22], '#theirsDeep'),
+  box([0, 0.43, 0.06], [0.34, 0.14, 0.24], '#theirsDark', '#theirs'),
+  box([0, 0.55, 0.14], [0.27, 0.22, 0.25], '#theirsDeep', '#theirs'),
+  box([0, 0.6, 0.27], [0.2, 0.1, 0.02], '#ink'),
+  box([-0.05, 0.63, 0.285], [0.06, 0.05, 0.01], '#theirsLight'),
+  box([0.05, 0.63, 0.285], [0.06, 0.05, 0.01], '#theirsLight'),
+  box([0, 0.74, 0.04], [0.15, 0.1, 0.22], '#theirsDark', '#theirs'),
+  box([0, 0.5, -0.17], [0.2, 0.08, 0.24], '#theirs', '#theirsLight'),
+  box([0.03, 0.44, -0.37], [0.14, 0.08, 0.2], '#theirs', '#theirsLight'),
+  box([-0.22, 0.3, -0.06], [0.09, 0.22, 0.12], '#theirsDeep'),
+  limb('arm', 0.5, [0.22, 0.28, 0.06], [0.09, 0.22, 0.12], '#theirsDeep'),
+  limb('arm', 0.5, [0.22, 0.32, 0.3], [0.06, 0.06, 0.36], '#stoneShine', '#paper'),
+];
+
+/** Brutes are as wide as their cell: no neck, an iron belly, a tree trunk for a club. */
+const BRUTE: Box[] = [
+  limb('legLeft', 0.24, [-0.2, 0, 0], [0.26, 0.24, 0.28], '#ink'),
+  limb('legRight', 0.24, [0.2, 0, 0], [0.26, 0.24, 0.28], '#ink'),
+  box([0, 0.2, 0], [0.74, 0.46, 0.48], '#theirsDeep'),
+  box([0, 0.24, 0.25], [0.44, 0.34, 0.03], '#stoneDark', '#stoneLight'),
+  box([0, 0.38, 0.27], [0.12, 0.08, 0.02], '#stoneShine'),
+  box([0, 0.62, -0.04], [0.94, 0.26, 0.54], '#theirsDark', '#theirs'),
+  box([-0.38, 0.88, -0.04], [0.18, 0.08, 0.2], '#stoneDark', '#stoneLight'),
+  box([0.38, 0.88, -0.04], [0.18, 0.08, 0.2], '#stoneDark', '#stoneLight'),
+  box([-0.4, 0.96, -0.04], [0.08, 0.16, 0.08], '#stoneShine'),
+  box([0.4, 0.96, -0.04], [0.08, 0.16, 0.08], '#stoneShine'),
+  box([0, 0.72, 0.16], [0.34, 0.28, 0.3], '#theirsDeep', '#theirs'),
+  box([-0.08, 0.84, 0.315], [0.08, 0.06, 0.01], '#theirsLight'),
+  box([0.08, 0.84, 0.315], [0.08, 0.06, 0.01], '#theirsLight'),
+  box([0, 0.72, 0.32], [0.24, 0.07, 0.03], '#stoneShine'),
+  box([-0.5, 0.2, 0.02], [0.2, 0.44, 0.26], '#theirsDeep'),
+  limb('arm', 0.62, [0.5, 0.2, 0.02], [0.2, 0.44, 0.26], '#theirsDeep'),
+  limb('arm', 0.62, [0.52, 0.16, 0.22], [0.1, 0.5, 0.1], '#woodDark'),
+  limb('arm', 0.62, [0.52, 0.62, 0.22], [0.26, 0.5, 0.26], 'bark', '#woodLight'),
+  limb('arm', 0.62, [0.52, 0.78, 0.22], [0.32, 0.08, 0.32], '#stoneDark', '#stoneLight'),
+];
+
+/** Stands around a site until the structure in it is done. */
+const SCAFFOLD: Box[] = [
+  ...corners(0.47, 0, [0.08, 0.95, 0.08], '#woodLight', '#dirtLight'),
+  box([0, 0.72, 0.47], [1.02, 0.06, 0.06], '#woodLight', '#dirtLight'),
+  box([0, 0.72, -0.47], [1.02, 0.06, 0.06], '#woodLight', '#dirtLight'),
+  box([-0.47, 0.6, 0], [0.06, 0.06, 1.02], '#woodLight', '#dirtLight'),
+  box([0.47, 0.6, 0], [0.06, 0.06, 1.02], '#woodLight', '#dirtLight'),
+];
+
+/** Lies at the foot of what is badly hurt. */
+const RUBBLE: Box[] = [
+  box([-0.34, 0, 0.56], [0.2, 0.13, 0.16], 'rock', '#stoneLight'),
+  box([-0.12, 0, 0.6], [0.12, 0.08, 0.12], 'rock', '#stoneLight'),
+  box([0.28, 0, 0.58], [0.16, 0.11, 0.14], 'rock', '#stoneLight'),
+  box([0.58, 0, 0.2], [0.14, 0.1, 0.18], 'rock', '#stoneLight'),
 ];
 
 const WALL: Box[] = [
@@ -156,10 +295,12 @@ const TREE: Box[] = [
   box([0, 1.34, 0], [0.16, 0.16, 0.16], '#leafLight'),
 ];
 
+/** Nearly fills its cell, as nobody can walk there: rocks side by side look shut. */
 const ROCK: Box[] = [
-  box([-0.08, 0, 0.02], [0.66, 0.34, 0.56], 'rock', 'rock'),
-  box([-0.14, 0.34, -0.04], [0.38, 0.16, 0.34], 'rock', '#stoneLight'),
-  box([0.3, 0, 0.2], [0.26, 0.18, 0.26], 'rock', '#stoneLight'),
+  box([-0.04, 0, 0.02], [0.88, 0.34, 0.82], 'rock', 'rock'),
+  box([-0.14, 0.34, -0.1], [0.56, 0.26, 0.48], 'rock', '#stoneLight'),
+  box([0.3, 0, 0.3], [0.36, 0.22, 0.36], 'rock', '#stoneLight'),
+  box([-0.34, 0, 0.36], [0.24, 0.14, 0.26], 'rock', '#stoneLight'),
 ];
 
 const ARROW: Box[] = [
@@ -170,7 +311,19 @@ const ARROW: Box[] = [
 
 export const MODELS = {
   hero: HERO,
+  blade: BLADE,
+  'iron-sword': SWORD,
+  'war-axe': WAR_AXE,
+  woodcutter: HATCHET,
+  miner: PICK,
+  builder: HAMMER,
+  'leather-armor': LEATHER,
+  'plate-armor': PLATE,
   raider: RAIDER,
+  runner: RUNNER,
+  brute: BRUTE,
+  scaffold: SCAFFOLD,
+  rubble: RUBBLE,
   wall: WALL,
   gate: GATE,
   tower: TOWER,
@@ -179,6 +332,9 @@ export const MODELS = {
   tree: TREE,
   rock: ROCK,
   arrow: ARROW,
+  alarm: ALARM,
+  chosen: CHOSEN,
+  banner: BANNER,
 } as const;
 export type ModelName = keyof typeof MODELS;
 

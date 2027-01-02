@@ -21,6 +21,10 @@ describe('the land beyond the map', () => {
     expect(on.every((c) => c.type === 'road')).toBe(true);
   });
 
+  it('goes on far below the map, for tall screens', () => {
+    expect(border.some((c) => c.row >= ROWS + 8 && c.type === 'tree')).toBe(true);
+  });
+
   it('keeps trees from standing right in front of the last row', () => {
     expect(border.filter((c) => c.row === ROWS && c.type === 'tree')).toEqual([]);
     expect(border.some((c) => c.type === 'tree')).toBe(true);

@@ -8,7 +8,8 @@ import { noise } from './pixelArt';
 
 const TOP = 4;
 const SIDE = 2;
-const BOTTOM = 3;
+/** More than above: a tall screen, zoomed out, looks far past the lower end. */
+const BOTTOM = 9;
 const WOODED = 0.7;
 
 export interface BorderCell {

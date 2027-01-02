@@ -27,11 +27,19 @@ const config: Phaser.Types.Core.GameConfig = {
 // import scenes for their GAME_WIDTH/HEIGHT constants (which evaluates this
 // module) and boot their own headless game, without a stray game booting here.
 const mount = typeof document !== 'undefined' ? document.getElementById('game') : null;
-if (mount && new URLSearchParams(window.location.search).has('look')) {
+const look = mount && new URLSearchParams(window.location.search).get('look');
+if (mount && look === 'map') {
+  // The real game with its map in the new look, also loaded only here.
+  void import('./look/mapPage').then(({ startWithNewMap }) => startWithNewMap(boot));
+} else if (mount && look !== null) {
   // The style test of the 2.5D look: its code is loaded only on this page.
   void import('./look/page').then(({ startStyleTest }) => startStyleTest(mount));
 } else if (mount) {
-  const game = new Phaser.Game(config);
+  boot();
+}
+
+function boot(more: Phaser.Types.Core.GameConfig = {}): Phaser.Game {
+  const game = new Phaser.Game({ ...config, ...more });
   // Mobile browsers settle their viewport (address bar) after load; refresh the
   // Scale Manager so the canvas bounds used for input mapping aren't stale.
   game.events.once(Phaser.Core.Events.READY, () => {
@@ -40,4 +48,5 @@ if (mount && new URLSearchParams(window.location.search).has('look')) {
     window.addEventListener('orientationchange', () => setTimeout(refresh, 100));
     window.addEventListener('pageshow', refresh);
   });
+  return game;
 }

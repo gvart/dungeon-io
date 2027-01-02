@@ -1,12 +1,9 @@
 /** Small pure helpers that turn the state of the rules into places and directions. */
-import type { Fighter } from '../systems/raid';
 
 export interface Point {
   x: number;
   z: number;
 }
-
-export const isHeroUp = (f: Fighter): boolean => f.hp > 0;
 
 /** A step of the raid (`to`, a flat cell) or of an order (`path`, flat cells). */
 type Step = { to: number; frac: number } | { path?: number[]; stepFrac?: number } | null;

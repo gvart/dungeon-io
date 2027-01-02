@@ -56,7 +56,6 @@ interface Parts {
     hint: Phaser.GameObjects.Text;
     alert: Phaser.GameObjects.Text;
     following: boolean;
-    raiderSprites: Map<string, unknown>;
     skillBar: Internals['skillBar'];
     stage: { footer: Internals['footer'] };
     begin(): void;
@@ -65,7 +64,11 @@ interface Parts {
   arrivalPrompt: { isOpen(): boolean };
   handleMapTap(p: { x: number; y: number }): void;
   isPointerOverUI(p: { x: number; y: number }): boolean;
-  labels: Phaser.GameObjects.Text[];
+  map: {
+    heroSprites: Internals['heroSprites'];
+    raiderSprites: Internals['raiderSprites'];
+    labels: Phaser.GameObjects.Text[];
+  };
 }
 
 /** The scene with its raid and input parts laid out flat, as {@link Internals}. */
@@ -75,9 +78,9 @@ function flatten(scene: Omit<Internals, 'raid' | 'run'> & Parts): Internals {
     state: scene.state,
     heroWorld: scene.heroWorld,
     hudText: scene.hudText,
-    heroSprites: scene.heroSprites,
+    heroSprites: scene.map.heroSprites,
     get structureLabels() {
-      return scene.labels;
+      return scene.map.labels;
     },
     cameras: scene.cameras,
     input: scene.input,
@@ -118,7 +121,7 @@ function flatten(scene: Omit<Internals, 'raid' | 'run'> & Parts): Internals {
     set followRaid(on) {
       part.following = on;
     },
-    raiderSprites: part.raiderSprites,
+    raiderSprites: scene.map.raiderSprites,
     footer: part.stage.footer,
     skillBar: part.skillBar,
     get gesture() {
@@ -296,12 +299,12 @@ describe('raid in the Fortress scene', () => {
 
   it('marks the posts at a tower, and repairs in a break what a fight has damaged', async () => {
     const scene = await boot(true);
-    const { marks, heroPanel, selectHero } = game.scene.getScene('Fortress') as unknown as {
-      marks: { root: Phaser.GameObjects.Graphics };
+    const { map, heroPanel, selectHero } = game.scene.getScene('Fortress') as unknown as {
+      map: { marks: { root: Phaser.GameObjects.Graphics } };
       heroPanel: { armed: string | null };
       selectHero(hero: unknown): void;
     };
-    const drawn = (): number => marks.root.commandBuffer.length;
+    const drawn = (): number => map.marks.root.commandBuffer.length;
     const { state, heroWorld } = scene;
     const hero = heroWorld.heroes[0];
     const site = state.cells.findIndex((c, i) => {

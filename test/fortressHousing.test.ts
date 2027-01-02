@@ -20,7 +20,7 @@ interface Internals {
   hudText: Phaser.GameObjects.Text;
   arrivalPrompt: { acceptButton: Button; reasonText: Phaser.GameObjects.Text };
   heroPanel: { sendAwayChip: Chip; isOpen(): boolean };
-  heroSprites: Map<string, unknown>;
+  map: { heroSprites: Map<string, unknown> };
   time: Phaser.Time.Clock;
   selectHero(hero: Hero): void;
   update(t: number, dt: number): void;
@@ -125,7 +125,7 @@ describe('places for heroes in the Fortress scene', () => {
     scene.time.now += 1000;
     tap(sendAwayChip);
     expect(scene.heroWorld.heroes.map((h) => h.id)).toEqual(['h1', 'h2', 'h3']);
-    expect(scene.heroSprites.size).toBe(3);
+    expect(scene.map.heroSprites.size).toBe(3);
     expect(scene.heroPanel.isOpen()).toBe(false);
     expect(scene.arrivalPrompt.reasonText.text).toBe(''); // the visitor may stay now
     play(scene, 1000);
