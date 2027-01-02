@@ -33,6 +33,7 @@ interface Internals {
   followRaid: boolean;
   cameras: Phaser.Cameras.Scene2D.CameraManager;
   raiderSprites: Map<string, unknown>;
+  heroSprites: Map<string, Phaser.GameObjects.Container>;
   footer: Record<'back' | 'raid' | 'build', Button>;
   skillBar: { root: Phaser.GameObjects.Container; buttons: Map<string, Button> };
   gesture: string;
@@ -66,6 +67,7 @@ function flatten(scene: Omit<Internals, 'raid' | 'run'> & Parts): Internals {
     state: scene.state,
     heroWorld: scene.heroWorld,
     hudText: scene.hudText,
+    heroSprites: scene.heroSprites,
     cameras: scene.cameras,
     input: scene.input,
     update: (t, dt) => scene.update(t, dt),
@@ -250,10 +252,38 @@ describe('raid in the Fortress scene', () => {
     scene.beginRaid();
     winWave(scene);
     const { resources } = scene.state;
+    tap(scene.nextWave); // meant for the skill that was here a moment ago
+    expect(scene.run!.wave).toBe(1);
+    play(scene, 1000);
     tap(scene.nextWave);
     expect(scene.run!.wave).toBe(2);
     expect(scene.state.resources).toBe(resources + 10);
     expect(scene.skillBar.root.visible).toBe(true);
+  }, 20000);
+
+  it('draws heroes on one cell apart, before a run and in a break, the lower in front', async () => {
+    const scene = await boot(true);
+    const [a, b] = scene.heroWorld.heroes;
+    const sprites = [a, b].map((h) => scene.heroSprites.get(h.id)!);
+    const gap = (): number => Math.hypot(sprites[0].x - sprites[1].x, sprites[0].y - sprites[1].y);
+    const meet = (): void => {
+      for (const h of [a, b]) {
+        [h.col, h.row] = [a.col, a.row];
+        h.task = { kind: 'guard', targetCol: a.col, targetRow: a.row };
+      }
+      play(scene, 200);
+    };
+    meet();
+    expect(gap()).toBeGreaterThan(40);
+    scene.beginRaid();
+    winWave(scene);
+    meet();
+    expect([a.col, a.row]).toEqual([b.col, b.row]);
+    expect(gap()).toBeGreaterThan(40);
+
+    const layer = sprites[0].parentContainer;
+    const order = (layer.list as Phaser.GameObjects.Container[]).map((s) => s.y);
+    expect(order).toEqual([...order].sort((y1, y2) => y1 - y2));
   }, 20000);
 
   it('keeps the heroes in view until the player moves the map', async () => {

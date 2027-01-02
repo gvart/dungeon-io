@@ -71,6 +71,9 @@ export class FortressScene extends BaseScene {
   private selection: BuildSelection = { mode: 'none' };
 
   private mapLayer!: Phaser.GameObjects.Container;
+  /** Parts of the map layer: raiders are drawn under the heroes. */
+  private raiderLayer!: Phaser.GameObjects.Container;
+  private heroLayer!: Phaser.GameObjects.Container;
   private uiLayer!: Phaser.GameObjects.Container;
   private uiCamera!: Phaser.Cameras.Scene2D.Camera;
   private terrainView!: TerrainRenderer;
@@ -236,9 +239,12 @@ export class FortressScene extends BaseScene {
   }
 
   private createHeroSprites(): void {
+    this.raiderLayer = this.add.container(0, 0);
+    this.heroLayer = this.add.container(0, 0);
+    this.mapLayer.add([this.raiderLayer, this.heroLayer]);
     for (const hero of this.heroWorld.heroes) {
       const sprite = new HeroSprite(this, hero, PAWN_RADIUS, this.heroAppearance.frameFor(hero.id));
-      this.mapLayer.add(sprite);
+      this.heroLayer.add(sprite);
       this.heroSprites.set(hero.id, sprite);
     }
   }
@@ -399,12 +405,15 @@ export class FortressScene extends BaseScene {
 
   /** Position every pawn (interpolated along its path) and refresh selection. */
   private syncHeroes(): void {
+    if (!this.raid.isFighting()) this.raid.spreadHeroes();
     for (const hero of this.heroWorld.heroes) {
       const sprite = this.heroSprites.get(hero.id);
       if (!sprite) continue;
       const { x, y } = this.heroRenderPos(hero);
       sprite.sync(x, y, hero, hero.id === this.selectedHeroId);
     }
+    // Whoever stands lower is in front, so that nobody covers the health bar of another.
+    this.heroLayer.sort('y');
   }
 
   /** Nearest pawn whose rendered position is within tap range of a world point. */
@@ -558,6 +567,7 @@ export class FortressScene extends BaseScene {
         heroes: this.heroWorld.heroes,
         heroSprites: this.heroSprites,
         mapLayer: this.mapLayer,
+        raiderLayer: this.raiderLayer,
         uiLayer: this.uiLayer,
         mapCam: this.mapCam,
         hudText: this.hudText,
@@ -619,7 +629,7 @@ export class FortressScene extends BaseScene {
     this.heroWorld.heroes.push(hero);
     this.heroPanel.setMaySendAway(true);
     const sprite = new HeroSprite(this, hero, PAWN_RADIUS, this.heroAppearance.frameFor(hero.id));
-    this.mapLayer.add(sprite);
+    this.heroLayer.add(sprite);
     this.heroSprites.set(hero.id, sprite);
     this.arrivalPrompt.hide();
     this.syncHeroes();
