@@ -208,9 +208,10 @@ describe('balance over 20 starter teams without building', () => {
 });
 
 it('beats at least a wave more with a tower beside the guard', () => {
+  // Over 20 seeds the gain is only known to half a wave, which is too rough for this.
+  const seeds = Array.from({ length: 60 }, (_, seed) => seed);
   const beaten = (tower: boolean): number => {
-    // Twenty seeds are too few here: the gain swings by about a wave between samples.
-    const waves = Array.from({ length: 60 }, (_, seed) => {
+    const waves = seeds.map((seed) => {
       const game = starterRun(seed, ({ state, terrain, heroes, hold }) => {
         const free = (col: number, row: number) => isWalkable(state, terrain, col, row);
         const around = [-1, 0, 1].flatMap((dr) => [-1, 0, 1].map((dc) => [dc, dr]));
