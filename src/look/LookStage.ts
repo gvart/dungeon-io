@@ -17,7 +17,7 @@ import {
 import type { Hero } from '../systems/hero';
 import { isStanding, isWavering } from '../systems/morale';
 import { isWalkable } from '../systems/pathfind';
-import { arrowRangeAt, raidRoute, type RaidEvent, type RaidState } from '../systems/raid';
+import { arrowRangeAt, type RaidEvent, type RaidState } from '../systems/raid';
 import { terrainAt, type TerrainType } from '../systems/terrain';
 import { Battle } from './Battle';
 import { damageStep, SITE_STEPS } from './carve';
@@ -52,7 +52,6 @@ export class LookStage implements FragileStage {
   private sinceStepMs = 0;
   private structuresDrawn = '';
   private grid = false;
-  private way = false;
   private posts = false;
   private refused: { col: number; row: number; leftMs: number } | null = null;
   private marksStale = true;
@@ -185,12 +184,6 @@ export class LookStage implements FragileStage {
     this.marksStale = true;
   }
 
-  showWay(on: boolean): void {
-    if (on === this.way) return;
-    this.way = on;
-    this.marksStale = true;
-  }
-
   syncMarks(showPosts: boolean): void {
     if (showPosts !== this.posts) {
       this.posts = showPosts;
@@ -211,8 +204,8 @@ export class LookStage implements FragileStage {
     const { cols } = state;
     // One sign for each cell: what comes later counts more.
     const signs = new Map<number, Mark>();
-    const put = (cell: number, name: Mark['name'], turn = 0): void => {
-      signs.set(cell, { name, col: cell % cols, row: Math.floor(cell / cols), turn });
+    const put = (cell: number, name: Mark['name']): void => {
+      signs.set(cell, { name, col: cell % cols, row: Math.floor(cell / cols), turn: 0 });
     };
     state.cells.forEach((_, cell) => {
       const [col, row] = [cell % cols, Math.floor(cell / cols)];
@@ -221,21 +214,6 @@ export class LookStage implements FragileStage {
       if (!this.posts || !isWalkable(state, terrain, col, row)) return;
       if (arrowRangeAt(state, col, row) > 0) put(cell, 'post');
     });
-    if (this.way) {
-      const route = raidRoute(state, terrain);
-      route.forEach((cell, i) => {
-        if (i === 0) {
-          put(cell, 'entry');
-          return;
-        }
-        const from = route[i - 1];
-        const [dx, dz] = [
-          (cell % cols) - (from % cols),
-          Math.floor(cell / cols) - Math.floor(from / cols),
-        ];
-        put(cell, 'way', Math.atan2(dx, dz));
-      });
-    }
     if (this.refused) put(this.refused.row * cols + this.refused.col, 'blocked');
     this.view.setMarks([...signs.values()]);
   }

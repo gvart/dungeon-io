@@ -9,7 +9,7 @@ type Handler = (...args: number[]) => void;
 
 function fakeStage(): MapStage {
   const names = [
-    ...['clearGround', 'structuresChanged', 'showGrid', 'showWay', 'syncMarks', 'refuse'],
+    ...['clearGround', 'structuresChanged', 'showGrid', 'syncMarks', 'refuse'],
     ...['syncHeroes', 'syncRaid', 'clearRaiders', 'showEvents', 'showSkill'],
     ...['pan', 'zoomBy', 'glideTo', 'cellAt', 'heroAt'],
   ];

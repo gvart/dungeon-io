@@ -98,10 +98,6 @@ export class SpareStage implements MapStage {
     this.stage.showGrid(on);
   }
 
-  showWay(on: boolean): void {
-    this.stage.showWay(on);
-  }
-
   syncMarks(showPosts: boolean): void {
     this.stage.syncMarks(showPosts);
   }
