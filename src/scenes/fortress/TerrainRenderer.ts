@@ -13,23 +13,29 @@ import { roadMask, type TerrainType } from '../../systems/terrain';
  * up correctly; trees/rocks pick a deterministic variant; water replaces the
  * base. Cleared obstacles render as grass. A missing texture falls back to a
  * flat color so the build mode always renders.
+ *
+ * The texture lives only on the GPU: when a phone takes the WebGL context away and
+ * gives it back, it is empty, so every cell is stamped again then.
  */
 export class TerrainRenderer {
   private readonly rt?: Phaser.GameObjects.RenderTexture;
   private readonly terrain: readonly TerrainType[];
   private readonly cols: number;
+  /** Cells whose tree or rock is gone, also those cleared since loading. */
+  private readonly cleared: Set<number>;
 
   constructor(
     private readonly scene: Phaser.Scene,
     parent: Phaser.GameObjects.Container,
     terrain: readonly TerrainType[],
     cols: number,
-    rows: number,
+    private readonly rows: number,
     private readonly cell: number,
     clearedIndices: readonly number[]
   ) {
     this.terrain = terrain;
     this.cols = cols;
+    this.cleared = new Set(clearedIndices);
 
     // RenderTexture allocates a GPU render target on creation; skip it when
     // there is no renderer (e.g. the HEADLESS test environment) so the scene
@@ -42,20 +48,31 @@ export class TerrainRenderer {
       .setDepth(0);
     parent.add(this.rt);
 
-    const cleared = new Set(clearedIndices);
-    for (let row = 0; row < rows; row++) {
-      for (let col = 0; col < cols; col++) {
-        const i = row * cols + col;
-        const raw = terrain[i] ?? 'grass';
-        const type = cleared.has(i) && (raw === 'tree' || raw === 'rock') ? 'grass' : raw;
-        this.stamp(col, row, type);
-      }
-    }
+    this.stampAll();
+
+    const { renderer } = scene.game;
+    const restored = Phaser.Renderer.Events.RESTORE_WEBGL;
+    renderer.on(restored, this.stampAll, this);
+    this.rt.once(Phaser.GameObjects.Events.DESTROY, () =>
+      renderer.off(restored, this.stampAll, this)
+    );
   }
 
   /** Re-stamp a single cell as open grass (after clearing an obstacle). */
   eraseCell(col: number, row: number): void {
+    this.cleared.add(row * this.cols + col);
     this.stamp(col, row, 'grass');
+  }
+
+  private stampAll(): void {
+    for (let row = 0; row < this.rows; row++) {
+      for (let col = 0; col < this.cols; col++) {
+        const i = row * this.cols + col;
+        const raw = this.terrain[i] ?? 'grass';
+        const isGone = this.cleared.has(i) && (raw === 'tree' || raw === 'rock');
+        this.stamp(col, row, isGone ? 'grass' : raw);
+      }
+    }
   }
 
   private stamp(col: number, row: number, type: TerrainType): void {
