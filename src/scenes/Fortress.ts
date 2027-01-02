@@ -71,6 +71,10 @@ export class FortressScene extends BaseScene {
   private selection: BuildSelection = { mode: 'none' };
 
   private mapLayer!: Phaser.GameObjects.Container;
+  /** Parts of the map layer, from below: structures, raiders, heroes. */
+  private structLayer!: Phaser.GameObjects.Container;
+  private raiderLayer!: Phaser.GameObjects.Container;
+  private heroLayer!: Phaser.GameObjects.Container;
   private uiLayer!: Phaser.GameObjects.Container;
   private uiCamera!: Phaser.Cameras.Scene2D.Camera;
   private terrainView!: TerrainRenderer;
@@ -137,7 +141,8 @@ export class FortressScene extends BaseScene {
     );
 
     this.structGfx = this.add.graphics().setDepth(10);
-    this.mapLayer.add(this.structGfx);
+    this.structLayer = this.add.container(0, 0, [this.structGfx]);
+    this.mapLayer.add(this.structLayer);
     this.gridGfx = this.add.graphics().setDepth(20).setVisible(false);
     this.mapLayer.add(this.gridGfx);
     this.drawGridLines(mapW, mapH);
@@ -236,9 +241,12 @@ export class FortressScene extends BaseScene {
   }
 
   private createHeroSprites(): void {
+    this.raiderLayer = this.add.container(0, 0);
+    this.heroLayer = this.add.container(0, 0);
+    this.mapLayer.add([this.raiderLayer, this.heroLayer]);
     for (const hero of this.heroWorld.heroes) {
       const sprite = new HeroSprite(this, hero, PAWN_RADIUS, this.heroAppearance.frameFor(hero.id));
-      this.mapLayer.add(sprite);
+      this.heroLayer.add(sprite);
       this.heroSprites.set(hero.id, sprite);
     }
   }
@@ -293,7 +301,7 @@ export class FortressScene extends BaseScene {
           } else {
             sprite.setScale(Math.min(size / sprite.width, size / sprite.height));
           }
-          this.mapLayer.add(sprite);
+          this.structLayer.add(sprite);
           this.sprites.push(sprite);
           continue;
         }
@@ -312,7 +320,7 @@ export class FortressScene extends BaseScene {
           })
           .setOrigin(0.5)
           .setDepth(10);
-        this.mapLayer.add(label);
+        this.structLayer.add(label);
         this.labels.push(label);
       }
     }
@@ -399,12 +407,15 @@ export class FortressScene extends BaseScene {
 
   /** Position every pawn (interpolated along its path) and refresh selection. */
   private syncHeroes(): void {
+    if (!this.raid.isFighting()) this.raid.spreadHeroes();
     for (const hero of this.heroWorld.heroes) {
       const sprite = this.heroSprites.get(hero.id);
       if (!sprite) continue;
       const { x, y } = this.heroRenderPos(hero);
       sprite.sync(x, y, hero, hero.id === this.selectedHeroId);
     }
+    // Whoever stands lower is in front, so that nobody covers the health bar of another.
+    this.heroLayer.sort('y');
   }
 
   /** Nearest pawn whose rendered position is within tap range of a world point. */
@@ -558,6 +569,7 @@ export class FortressScene extends BaseScene {
         heroes: this.heroWorld.heroes,
         heroSprites: this.heroSprites,
         mapLayer: this.mapLayer,
+        raiderLayer: this.raiderLayer,
         uiLayer: this.uiLayer,
         mapCam: this.mapCam,
         hudText: this.hudText,
@@ -619,7 +631,7 @@ export class FortressScene extends BaseScene {
     this.heroWorld.heroes.push(hero);
     this.heroPanel.setMaySendAway(true);
     const sprite = new HeroSprite(this, hero, PAWN_RADIUS, this.heroAppearance.frameFor(hero.id));
-    this.mapLayer.add(sprite);
+    this.heroLayer.add(sprite);
     this.heroSprites.set(hero.id, sprite);
     this.arrivalPrompt.hide();
     this.syncHeroes();

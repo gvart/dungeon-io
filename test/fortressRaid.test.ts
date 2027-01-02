@@ -35,6 +35,9 @@ interface Internals {
   followRaid: boolean;
   cameras: Phaser.Cameras.Scene2D.CameraManager;
   raiderSprites: Map<string, unknown>;
+  heroSprites: Map<string, Phaser.GameObjects.Container>;
+  /** Without art, as here, each structure is a box with a label. */
+  structureLabels: Phaser.GameObjects.Text[];
   footer: Record<'back' | 'raid' | 'build', Button>;
   skillBar: { root: Phaser.GameObjects.Container; buttons: Map<string, Button> };
   gesture: string;
@@ -61,6 +64,7 @@ interface Parts {
   arrivalPrompt: { isOpen(): boolean };
   handleMapTap(p: { x: number; y: number }): void;
   isPointerOverUI(p: { x: number; y: number }): boolean;
+  labels: Phaser.GameObjects.Text[];
 }
 
 /** The scene with its raid and input parts laid out flat, as {@link Internals}. */
@@ -70,6 +74,10 @@ function flatten(scene: Omit<Internals, 'raid' | 'run'> & Parts): Internals {
     state: scene.state,
     heroWorld: scene.heroWorld,
     hudText: scene.hudText,
+    heroSprites: scene.heroSprites,
+    get structureLabels() {
+      return scene.labels;
+    },
     cameras: scene.cameras,
     input: scene.input,
     update: (t, dt) => scene.update(t, dt),
@@ -261,10 +269,73 @@ describe('raid in the Fortress scene', () => {
     scene.beginRaid();
     winWave(scene);
     const { resources } = scene.state;
+    tap(scene.nextWave); // meant for the skill that was here a moment ago
+    expect(scene.run!.wave).toBe(1);
+    play(scene, 1000);
     tap(scene.nextWave);
     expect(scene.run!.wave).toBe(2);
     expect(scene.state.resources).toBe(resources + 10);
     expect(scene.skillBar.root.visible).toBe(true);
+  }, 20000);
+
+  it('ends the run when the next wave is called but has nowhere to enter', async () => {
+    const scene = await boot(true);
+    scene.beginRaid();
+    winWave(scene);
+    play(scene, 1000);
+    const { cells } = scene.state;
+    cells.forEach((cell, i) => (cells[i] = cell ?? { structureId: 'wall' }));
+    tap(scene.nextWave);
+    expect(scene.run!.over).toBe(true);
+    expect(await results()).toContain('Waves beaten');
+  }, 20000);
+
+  it('draws heroes on one cell apart, before a run and in a break, the lower in front', async () => {
+    const scene = await boot(true);
+    const [a, b] = scene.heroWorld.heroes;
+    const sprites = [a, b].map((h) => scene.heroSprites.get(h.id)!);
+    const gap = (): number => Math.hypot(sprites[0].x - sprites[1].x, sprites[0].y - sprites[1].y);
+    const meet = (): void => {
+      for (const h of [a, b]) {
+        [h.col, h.row] = [a.col, a.row];
+        h.task = { kind: 'guard', targetCol: a.col, targetRow: a.row };
+      }
+      play(scene, 200);
+    };
+    meet();
+    expect(gap()).toBeGreaterThan(40);
+    scene.beginRaid();
+    winWave(scene);
+    meet();
+    expect([a.col, a.row]).toEqual([b.col, b.row]);
+    expect(gap()).toBeGreaterThan(40);
+
+    const layer = sprites[0].parentContainer;
+    const order = (layer.list as Phaser.GameObjects.Container[]).map((s) => s.y);
+    expect(order).toEqual([...order].sort((y1, y2) => y1 - y2));
+  }, 20000);
+
+  it('keeps heroes and raiders in front of a structure finished in a break', async () => {
+    const scene = await boot(true);
+    scene.beginRaid();
+    winWave(scene);
+    const { state } = scene;
+    const site = state.cells.findIndex((c) => c === null);
+    state.cells[site] = { structureId: 'wall', build: 0.99 };
+    play(scene, 300_000, () => scene.raid!.clockMs > 0 && scene.run!.wave === 2);
+    expect(state.cells[site]!.build).toBeUndefined();
+
+    const hero = [...scene.heroSprites.values()][0];
+    const raider = [...scene.raiderSprites.values()][0] as Phaser.GameObjects.Container;
+    const map = hero.parentContainer.parentContainer;
+    const [structures, raiders, heroes] = [
+      scene.structureLabels[0].parentContainer,
+      raider.parentContainer,
+      hero.parentContainer,
+    ].map((layer) => map.getIndex(layer));
+    expect(structures).toBeGreaterThanOrEqual(0);
+    expect(raiders).toBeGreaterThan(structures);
+    expect(heroes).toBeGreaterThan(raiders);
   }, 20000);
 
   it('keeps the heroes in view until the player moves the map', async () => {
@@ -330,6 +401,7 @@ describe('raid in the Fortress scene', () => {
     expect(scene.giveUp.visible).toBe(false);
     scene.beginRaid();
     winWave(scene);
+    play(scene, 1000);
     tap(scene.nextWave);
     const { resources } = scene.state;
     const [walker] = scene.raid!.fighters;
@@ -376,6 +448,24 @@ describe('raid in the Fortress scene', () => {
     expect(scene.run).toMatchObject({ over: true, wave: 1, beaten: 1 });
     expect(await results()).toContain('You gave up the run');
     expect(loadBestRun()!.waves).toBe(1);
+  }, 20000);
+
+  it('shows the fall, once, when the answer to "Really?" comes just too late', async () => {
+    const scene = await boot(true);
+    scene.beginRaid();
+    for (const f of scene.raid!.fighters) f.hp = 0;
+    play(scene, 200_000, () => scene.raid!.occupiedMs > 29_000);
+    tap(scene.giveUp);
+    play(scene, 2000, () => scene.run!.over);
+    expect(scene.raid!.outcome).toBe('lost');
+    const shown = vi.spyOn(ResultsScene.prototype, 'create');
+    tap(scene.giveUp);
+    const texts = await results();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(shown).toHaveBeenCalledTimes(1);
+    shown.mockRestore();
+    expect(texts).toContain('The fortress has fallen');
+    expect(texts).not.toContain('You gave up the run');
   }, 20000);
 
   it('makes no best run of giving up in the first wave', async () => {

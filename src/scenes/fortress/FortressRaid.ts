@@ -48,6 +48,8 @@ const REFUSAL_MS = 2000;
 /** Footer during a break: this button, and Build moved aside for it. */
 const NEXT_WAVE = { x: 270, width: 400, height: 96 };
 const BUILD_X_IN_BREAK = 570;
+/** It lies where a skill was: a tap meant for the skill must not cost the break. */
+const NEXT_WAVE_LOCK_MS = 1000;
 
 /** Below the alert, which is two lines high during a break. */
 const GIVE_UP = { x: 124, y: 290, width: 200, height: 84 };
@@ -75,6 +77,8 @@ export interface RaidStage {
   heroes: readonly Hero[];
   heroSprites: ReadonlyMap<string, HeroSprite>;
   mapLayer: Phaser.GameObjects.Container;
+  /** The part of the map layer under the heroes. */
+  raiderLayer: Phaser.GameObjects.Container;
   uiLayer: Phaser.GameObjects.Container;
   mapCam: MapCamera;
   hudText: Phaser.GameObjects.Text;
@@ -228,7 +232,12 @@ export class FortressRaid {
   /** A tap on "Next wave now". */
   private hurry(): void {
     const { run } = this;
-    if (!run || !callNextWave(run, this.stage.state, this.stage.terrain)) return;
+    if (!run) return;
+    if (!callNextWave(run, this.stage.state, this.stage.terrain)) {
+      // No wave can come any more, say for want of open ground to enter on.
+      if (run.over) this.finish(run);
+      return;
+    }
     this.acc = 0;
     this.showWave(run);
   }
@@ -417,23 +426,37 @@ export class FortressRaid {
     );
   }
 
+  /** Outside of a fight: draw heroes who share a spot a little apart. */
+  spreadHeroes(): void {
+    const standing = this.stage.heroes.filter((h) => !this.hasFallen(h));
+    this.drawApart(new Map(standing.map((h) => [h.id, this.truePos(h)])));
+  }
+
+  /** Where a hero is by the rules, without the shift of the drawing. */
+  private truePos(hero: Hero): Point {
+    const { x, y } = this.host.heroPos(hero);
+    const shifted = this.offset(hero.id);
+    return { x: x - shifted.x, y: y - shifted.y };
+  }
+
+  private drawApart(at: ReadonlyMap<string, Point>): void {
+    const apart = spreadApart([...at.values()]);
+    this.offsets = new Map(
+      [...at].map(([id, p], i) => [id, { x: apart[i].x - p.x, y: apart[i].y - p.y }])
+    );
+  }
+
   /** Draw everybody where they are now, a little apart where they would overlap. */
   private syncRaid(raid: RaidState): void {
-    const { scene, state, mapLayer, heroSprites } = this.stage;
+    const { scene, state, raiderLayer, heroSprites } = this.stage;
     const at = new Map<string, Point>();
     for (const f of raid.fighters) {
-      if (f.hp <= 0) continue;
-      const { x, y } = this.host.heroPos(f.hero);
-      const shifted = this.offset(f.hero.id);
-      at.set(f.hero.id, { x: x - shifted.x, y: y - shifted.y });
+      if (f.hp > 0) at.set(f.hero.id, this.truePos(f.hero));
     }
     for (const r of raid.raiders) {
       if (r.hp > 0) at.set(r.id, stepPos(state.cols, r.col, r.row, r.step));
     }
-    const apart = raid.outcome ? [...at.values()] : spreadApart([...at.values()]);
-    this.offsets = new Map(
-      [...at].map(([id, p], i) => [id, { x: apart[i].x - p.x, y: apart[i].y - p.y }])
-    );
+    this.drawApart(at);
 
     this.host.syncHeroes();
     for (const f of raid.fighters) heroSprites.get(f.hero.id)?.setHealth(f.hp / f.maxHp);
@@ -447,10 +470,7 @@ export class FortressRaid {
       }
       if (!sprite) {
         sprite = new RaiderSprite(scene, raider, PAWN_RADIUS);
-        mapLayer.add(sprite);
-        // Under the heroes, whose health matters most to the player.
-        const [firstHero] = heroSprites.values();
-        if (firstHero) mapLayer.moveBelow<Phaser.GameObjects.GameObject>(sprite, firstHero);
+        raiderLayer.add(sprite);
         this.raiderSprites.set(raider.id, sprite);
       }
       const { x, y } = this.offset(raider.id);
@@ -483,7 +503,9 @@ export class FortressRaid {
     footer.back.setVisible(!run);
     footer.raid.setVisible(!run);
     footer.build.setVisible(!fighting).setX(inBreak ? BUILD_X_IN_BREAK : this.buildX);
-    this.nextWave.setVisible(inBreak);
+    this.nextWave
+      .setVisible(inBreak)
+      .setEnabled(!!run && run.breakLeftMs <= WAVES.breakMs - NEXT_WAVE_LOCK_MS);
     this.giveUp.setVisible(!!run);
     this.skillBar.setVisible(fighting);
     if (run && fighting) {
