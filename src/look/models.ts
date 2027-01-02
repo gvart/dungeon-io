@@ -47,7 +47,7 @@ const corners = (d: number, y: number, size: Vec3, skin: Skin, top?: Skin): Box[
   ].map(([x, z]) => box([x, y, z], size, skin, top));
 
 /** Heroes are mostly pale blue and steel: lighter than any ground they stand on. */
-const HERO: Box[] = [
+const HERO_BODY: Box[] = [
   limb('legLeft', 0.24, [-0.11, 0, 0], [0.16, 0.24, 0.18], '#oursDark'),
   limb('legRight', 0.24, [0.11, 0, 0], [0.16, 0.24, 0.18], '#oursDark'),
   box([0, 0.22, 0], [0.44, 0.36, 0.28], '#oursPale'),
@@ -62,8 +62,45 @@ const HERO: Box[] = [
   box([-0.3, 0.2, 0.1], [0.1, 0.36, 0.34], '#oursLight', '#oursPale'),
   box([-0.3, 0.33, 0.275], [0.07, 0.1, 0.01], '#paper'),
   limb('arm', 0.52, [0.29, 0.27, 0.02], [0.14, 0.28, 0.18], '#oursPale'),
-  limb('arm', 0.52, [0.29, 0.3, 0.16], [0.2, 0.05, 0.08], '#woodDark'),
-  limb('arm', 0.52, [0.29, 0.34, 0.16], [0.08, 0.5, 0.05], '#paper'),
+];
+
+const held = (at: Vec3, size: Vec3, skin: Skin, top?: Skin): Box =>
+  limb('arm', 0.52, at, size, skin, top);
+const SHAFT = held([0.29, 0.12, 0.17], [0.07, 0.72, 0.07], '#woodDark', '#woodLight');
+
+const HERO: Box[] = [
+  ...HERO_BODY,
+  held([0.29, 0.3, 0.16], [0.2, 0.05, 0.08], '#woodDark'),
+  held([0.29, 0.34, 0.16], [0.08, 0.5, 0.05], '#paper'),
+];
+
+/**
+ * At work a hero holds a tool, whose head tells the task: a blade, two tips, a block.
+ * The heads lie across the arm, or nobody would see their shape from the front.
+ */
+const WOODCUTTER: Box[] = [
+  ...HERO_BODY,
+  SHAFT,
+  held([0.41, 0.62, 0.2], [0.2, 0.2, 0.12], '#stoneShine', '#paper'),
+  held([0.53, 0.55, 0.2], [0.09, 0.34, 0.14], '#paper'),
+];
+const MINER: Box[] = [
+  ...HERO_BODY,
+  SHAFT,
+  held([0.4, 0.76, 0.18], [0.3, 0.12, 0.13], '#stoneDark', '#stoneLight'),
+  held([0.59, 0.64, 0.18], [0.12, 0.17, 0.11], '#stoneDark', '#stoneLight'),
+  held([0.21, 0.64, 0.24], [0.12, 0.17, 0.11], '#stoneDark', '#stoneLight'),
+];
+const BUILDER: Box[] = [
+  ...HERO_BODY,
+  SHAFT,
+  held([0.29, 0.68, 0.17], [0.22, 0.22, 0.4], '#gold', '#goldLight'),
+];
+
+/** Floats beside a hero who is about to run away. */
+const ALARM: Box[] = [
+  box([0, 0, 0], [0.16, 0.14, 0.16], '#theirs', '#theirsLight'),
+  box([0, 0.24, 0], [0.18, 0.5, 0.16], '#theirs', '#theirsLight'),
 ];
 
 /** Raiders are deep red, horn and iron: darker than any ground they stand on. */
@@ -228,6 +265,9 @@ const ARROW: Box[] = [
 
 export const MODELS = {
   hero: HERO,
+  woodcutter: WOODCUTTER,
+  miner: MINER,
+  builder: BUILDER,
   raider: RAIDER,
   runner: RUNNER,
   brute: BRUTE,
@@ -241,6 +281,7 @@ export const MODELS = {
   tree: TREE,
   rock: ROCK,
   arrow: ARROW,
+  alarm: ALARM,
 } as const;
 export type ModelName = keyof typeof MODELS;
 

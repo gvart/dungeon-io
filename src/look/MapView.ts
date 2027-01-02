@@ -57,7 +57,15 @@ export interface Pawn {
   selected: boolean;
   /** Which of the raiders it is; heroes have none. */
   kind?: RaiderKind;
+  /** What a hero is working as; without it he holds his sword. */
+  work?: Work;
+  /** Share of morale left; without it the bar shows health alone. */
+  morale?: number;
+  /** About to run away, or running. */
+  alarm?: boolean;
 }
+export type Work = 'woodcutter' | 'miner' | 'builder';
+const HERO_KINDS: readonly ('hero' | Work)[] = ['hero', 'woodcutter', 'miner', 'builder'];
 export type RaiderKind = 'raider' | 'runner' | 'brute';
 const RAIDER_KINDS: readonly RaiderKind[] = ['raider', 'runner', 'brute'];
 
@@ -223,14 +231,16 @@ void main() {
 
 /** Health bars: always the same size on the map, always in front. */
 const BAR_VERTEX = /* glsl */ `
-in vec3 bar; // health, side, selected
+in vec4 bar; // health, side, selected, morale or -1
 out vec2 vAt;
-flat out vec3 vBar;
+flat out vec4 vBar;
 void main() {
   vAt = position.xy + 0.5;
   vBar = bar;
   vec4 at = viewMatrix * modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
   at.xy += position.xy * (bar.y > 0.5 ? vec2(0.6, 0.13) : vec2(0.96, 0.2));
+  // Morale is a second line below the first.
+  if (bar.w >= 0.0 && position.y < 0.0) at.y -= 0.11;
   gl_Position = projectionMatrix * at;
 }`;
 const BAR_FRAGMENT = /* glsl */ `
@@ -241,14 +251,20 @@ uniform vec3 paper;
 uniform vec3 ours;
 uniform vec3 theirs;
 uniform vec3 empty;
+uniform vec3 courage;
 in vec2 vAt;
-flat in vec3 vBar;
+flat in vec4 vBar;
 out vec4 colour;
 void main() {
-  bool rim = vAt.x < 0.05 || vAt.x > 0.95 || vAt.y < 0.24 || vAt.y > 0.76;
+  // Counted from the upper edge, in heights of a bar without morale.
+  float down = (1.0 - vAt.y) * (vBar.w < 0.0 ? 1.0 : 1.55);
+  bool second = vBar.w >= 0.0 && down > 1.0;
+  bool rim = vAt.x < 0.05 || vAt.x > 0.95 || down < 0.24 ||
+    (vBar.w < 0.0 ? down > 0.76 : (down > 0.76 && down < 1.0) || down > 1.31);
   bool trouble = vBar.y < 0.5 && vBar.x < 0.35;
   vec3 full = vBar.y > 0.5 || trouble ? theirs : ours;
-  vec3 c = (vAt.x - 0.05) / 0.9 < vBar.x ? full : empty;
+  if (second) full = courage;
+  vec3 c = (vAt.x - 0.05) / 0.9 < (second ? vBar.w : vBar.x) ? full : empty;
   colour = vec4(rim ? (vBar.z > 0.5 ? gold : trouble ? paper : ink) : c, 1.0);
 }`;
 
@@ -353,7 +369,10 @@ type StructureModel = 'wall' | 'gate' | 'tower' | 'keep' | 'stronghold';
 const STRUCTURE_MODELS: readonly StructureModel[] = ['wall', 'gate', 'tower', 'keep', 'stronghold'];
 
 const BUILDABLE: readonly Buildable[] = ['wall', 'gate', 'tower', 'keep'];
-type Crowds = Record<StructureModel | RaiderKind | 'hero' | 'tree' | 'rock' | 'arrow', Crowd>;
+type Crowds = Record<
+  StructureModel | RaiderKind | 'hero' | Work | 'tree' | 'rock' | 'arrow' | 'alarm',
+  Crowd
+>;
 
 interface Placed {
   col: number;
@@ -423,6 +442,9 @@ export class MapView {
     const raiderLayers = [hiddenOutline, hidden('theirs'), pawn, pawnOutline];
     const raiders = (kind: RaiderKind) =>
       new Crowd(this.scene, MODELS[kind], 64, raiderLayers, 5, true);
+    const heroLayers = [hiddenOutline, hidden('oursLight'), pawn, pawnOutline];
+    const heroes = (kind: 'hero' | Work) =>
+      new Crowd(this.scene, MODELS[kind], 32, heroLayers, 5.5, true);
     this.crowds = {
       wall: fixed('wall'),
       gate: fixed('gate'),
@@ -436,14 +458,11 @@ export class MapView {
       raider: raiders('raider'),
       runner: raiders('runner'),
       brute: raiders('brute'),
-      hero: new Crowd(
-        this.scene,
-        MODELS.hero,
-        32,
-        [hiddenOutline, hidden('oursLight'), pawn, pawnOutline],
-        5.5,
-        true
-      ),
+      hero: heroes('hero'),
+      woodcutter: heroes('woodcutter'),
+      miner: heroes('miner'),
+      builder: heroes('builder'),
+      alarm: new Crowd(this.scene, MODELS.alarm, 32, [solid, outline], 10),
     };
     const steps = (name: Buildable): Crowd[] =>
       Array.from(
@@ -471,7 +490,7 @@ export class MapView {
     this.marks = this.createMarks(cells);
     this.scene.add(new Mesh(this.buildGround(), this.material({ side: DoubleSide })));
     this.blots = this.createBlots(cells + this.border.length + 96);
-    this.barValues = new InstancedBufferAttribute(new Float32Array(96 * 3), 3);
+    this.barValues = new InstancedBufferAttribute(new Float32Array(96 * 4), 4);
     this.bars = this.createBars();
     this.target.set(state.cols / 2, 0, state.rows / 2);
     this.syncStructures();
@@ -688,6 +707,7 @@ export class MapView {
           ours: { value: rgb('heal') },
           theirs: { value: rgb('theirsLight') },
           empty: { value: rgb('panelLight') },
+          courage: { value: rgb('oursLight') },
         },
       }),
       this.barValues.count
@@ -805,7 +825,16 @@ export class MapView {
         blow < 0.35 ? -blow * 2.4 : blow < 0.6 ? -0.84 + (blow - 0.35) * 10 : 4.15 * (1 - blow);
       pose.set(swing * 0.75, blow > 0 ? arm : -swing * 0.3, pawn.flash, 0);
     };
-    this.crowds.hero.set(heroes, stand);
+    for (const kind of HERO_KINDS) {
+      this.crowds[kind].set(
+        heroes.filter((p) => (p.work ?? 'hero') === kind),
+        stand
+      );
+    }
+    this.crowds.alarm.set(
+      heroes.filter((p) => p.alarm && p.fallen === 0),
+      (p, at) => at.position.set(p.x + 0.66, 1.2, p.z)
+    );
     for (const kind of RAIDER_KINDS) {
       this.crowds[kind].set(
         raiders.filter((p) => (p.kind ?? 'raider') === kind),
@@ -832,7 +861,7 @@ export class MapView {
         n,
         HELPER.matrix.identity().setPosition(p.x, p.kind === 'brute' ? 1.75 : 1.5, p.z)
       );
-      this.barValues.setXYZ(n++, p.health, side, p.selected ? 1 : 0);
+      this.barValues.setXYZW(n++, p.health, side, p.selected ? 1 : 0, p.morale ?? -1);
     };
     // The heroes last, so that no raider's bar ever covers theirs.
     for (const p of raiders) bar(p, 1);

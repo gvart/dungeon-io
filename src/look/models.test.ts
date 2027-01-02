@@ -3,12 +3,21 @@ import { buildModel, type ModelName, MODELS } from './models';
 import { PALETTE } from './palette';
 import { TEXTURE_NAMES } from './pixelArt';
 
+const FIGURES: ModelName[] = [
+  'hero',
+  'woodcutter',
+  'miner',
+  'builder',
+  'raider',
+  'runner',
+  'brute',
+];
 const names = Object.keys(MODELS) as ModelName[];
 
 describe('models', () => {
   it.each(names)('%s is light enough for a phone and stands on the ground', (name) => {
     const { position, index } = buildModel(MODELS[name]);
-    const figure = ['hero', 'raider', 'runner', 'brute'].includes(name);
+    const figure = FIGURES.includes(name);
     expect(index.length / 3).toBeLessThanOrEqual(figure ? 200 : 300);
     const heights = position.filter((_, i) => i % 3 === 1);
     expect(Math.min(...heights)).toBeGreaterThanOrEqual(0);
