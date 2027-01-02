@@ -27,7 +27,9 @@ import {
 import { type FortressState, getCell, isCleared } from '../systems/grid';
 import { terrainAt, type TerrainType } from '../systems/terrain';
 import { type BorderCell, borderCells } from './border';
-import { buildModel, type ModelArrays, type ModelName, MODELS, type Skin } from './models';
+import { type Buildable, site, SITE_STEPS } from './carve';
+import { MARK_NAMES, type MarkName, paintMark } from './marks';
+import { type Box, buildModel, type ModelArrays, MODELS, type Skin } from './models';
 import { type Colour, PALETTE } from './palette';
 import { noise, paint, TEXELS, TEXTURE_NAMES } from './pixelArt';
 
@@ -53,6 +55,19 @@ export interface Pawn {
   /** Progress of falling over, in `[0, 1]`. */
   fallen: number;
   selected: boolean;
+  /** Which of the raiders it is; heroes have none. */
+  kind?: RaiderKind;
+}
+export type RaiderKind = 'raider' | 'runner' | 'brute';
+const RAIDER_KINDS: readonly RaiderKind[] = ['raider', 'runner', 'brute'];
+
+/** A sign on the ground of a cell. */
+export interface Mark {
+  name: MarkName;
+  col: number;
+  row: number;
+  /** In radians; 0 points a `way` toward the camera. */
+  turn?: number;
 }
 
 export interface Arrow {
@@ -237,6 +252,38 @@ void main() {
   colour = vec4(rim ? (vBar.z > 0.5 ? gold : trouble ? paper : ink) : c, 1.0);
 }`;
 
+/** Signs on the ground. Their dots lie in the grid of the ground's own. */
+const MARK_VERTEX = /* glsl */ `
+in float mark;
+out vec2 vAt;
+flat out int vMark;
+void main() {
+  vAt = position.xz + 0.5;
+  vMark = int(mark + 0.5);
+  gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(position, 1.0);
+}`;
+const MARK_FRAGMENT = /* glsl */ `
+precision highp float;
+uniform sampler2D signs;
+in vec2 vAt;
+flat in int vMark;
+out vec4 colour;
+void main() {
+  ivec2 dot_ = clamp(ivec2(floor(vAt * ${TEXELS}.0)), 0, ${TEXELS - 1});
+  colour = texelFetch(signs, dot_ + ivec2(vMark * ${TEXELS}, 0), 0);
+  if (colour.a < 0.5) discard;
+}`;
+
+function flatSquare(): BufferGeometry {
+  const g = new BufferGeometry();
+  g.setAttribute(
+    'position',
+    new Float32BufferAttribute([-0.5, 0, -0.5, -0.5, 0, 0.5, 0.5, 0, 0.5, 0.5, 0, -0.5], 3)
+  );
+  g.setIndex([0, 1, 2, 0, 2, 3]);
+  return g;
+}
+
 function toGeometry(m: ModelArrays): BufferGeometry {
   const g = new BufferGeometry();
   g.setAttribute('position', new Float32BufferAttribute(m.position, 3));
@@ -256,13 +303,13 @@ class Crowd {
 
   constructor(
     scene: Scene,
-    model: ModelName,
+    model: readonly Box[],
     private readonly room: number,
     materials: ShaderMaterial[],
     order: number,
     moving = false
   ) {
-    const geometry = toGeometry(buildModel(MODELS[model]));
+    const geometry = toGeometry(buildModel(model));
     this.pose = moving ? new InstancedBufferAttribute(new Float32Array(room * 4), 4) : null;
     if (this.pose) geometry.setAttribute('pose', this.pose);
     materials.forEach((material, i) => {
@@ -289,7 +336,11 @@ class Crowd {
       this.meshes[0].setMatrixAt(i, HELPER.matrix);
       this.pose?.setXYZW(i, POSE.x, POSE.y, POSE.z, POSE.w);
     }
-    for (const mesh of this.meshes) mesh.count = count;
+    for (const mesh of this.meshes) {
+      mesh.count = count;
+      // An empty crowd costs a phone nothing then.
+      mesh.visible = count > 0;
+    }
     this.meshes[0].instanceMatrix.needsUpdate = true;
     if (this.pose) this.pose.needsUpdate = true;
   }
@@ -301,8 +352,8 @@ const POSE = new Vector4();
 type StructureModel = 'wall' | 'gate' | 'tower' | 'keep' | 'stronghold';
 const STRUCTURE_MODELS: readonly StructureModel[] = ['wall', 'gate', 'tower', 'keep', 'stronghold'];
 
-/** The style test has none of the other models yet: they wait for the real fortress. */
-type Shown = Exclude<ModelName, 'runner' | 'brute' | 'scaffold' | 'rubble'>;
+const BUILDABLE: readonly Buildable[] = ['wall', 'gate', 'tower', 'keep'];
+type Crowds = Record<StructureModel | RaiderKind | 'hero' | 'tree' | 'rock' | 'arrow', Crowd>;
 
 interface Placed {
   col: number;
@@ -315,7 +366,11 @@ export class MapView {
   private readonly scene = new Scene();
   private readonly camera = new PerspectiveCamera(LENS, 1, 1, 200);
   private readonly skins = createSkins();
-  private readonly crowds: Record<Shown, Crowd>;
+  private readonly crowds: Crowds;
+  /** For each structure one crowd per step of its building site. */
+  private readonly sites: Record<Buildable, Crowd[]>;
+  private readonly marks: InstancedMesh;
+  private readonly markNumbers: InstancedBufferAttribute;
   private readonly blots: InstancedMesh;
   private readonly bars: InstancedMesh;
   private readonly barValues: InstancedBufferAttribute;
@@ -361,8 +416,11 @@ export class MapView {
       hidden: true,
     });
     const cells = state.cols * state.rows;
-    const fixed = (model: ModelName, room = cells) =>
-      new Crowd(this.scene, model, room, [solid, outline], 1);
+    const fixed = (model: keyof typeof MODELS, room = cells) =>
+      new Crowd(this.scene, MODELS[model], room, [solid, outline], 1);
+    const raiderLayers = [hiddenOutline, hidden('theirs'), pawn, pawnOutline];
+    const raiders = (kind: RaiderKind) =>
+      new Crowd(this.scene, MODELS[kind], 64, raiderLayers, 5, true);
     this.crowds = {
       wall: fixed('wall'),
       gate: fixed('gate'),
@@ -371,25 +429,33 @@ export class MapView {
       stronghold: fixed('stronghold', 1),
       tree: fixed('tree', cells + this.border.length),
       rock: fixed('rock'),
-      arrow: new Crowd(this.scene, 'arrow', 64, [solid, outline], 9),
+      arrow: new Crowd(this.scene, MODELS.arrow, 64, [solid, outline], 9),
       // Each layer of the heroes comes right after the same one of the raiders.
-      raider: new Crowd(
-        this.scene,
-        'raider',
-        64,
-        [hiddenOutline, hidden('theirs'), pawn, pawnOutline],
-        5,
-        true
-      ),
+      raider: raiders('raider'),
+      runner: raiders('runner'),
+      brute: raiders('brute'),
       hero: new Crowd(
         this.scene,
-        'hero',
+        MODELS.hero,
         32,
         [hiddenOutline, hidden('oursLight'), pawn, pawnOutline],
         5.5,
         true
       ),
     };
+    const steps = (name: Buildable): Crowd[] =>
+      Array.from(
+        { length: SITE_STEPS },
+        (_, step) => new Crowd(this.scene, site(name, step), cells, [solid, outline], 1)
+      );
+    this.sites = {
+      wall: steps('wall'),
+      gate: steps('gate'),
+      tower: steps('tower'),
+      keep: steps('keep'),
+    };
+    this.markNumbers = new InstancedBufferAttribute(new Float32Array(cells), 1);
+    this.marks = this.createMarks(cells);
     this.scene.add(new Mesh(this.buildGround(), this.material({ side: DoubleSide })));
     this.blots = this.createBlots(cells + this.border.length + 96);
     this.barValues = new InstancedBufferAttribute(new Float32Array(96 * 3), 3);
@@ -519,12 +585,7 @@ export class MapView {
   }
 
   private createBlots(room: number): InstancedMesh {
-    const g = new BufferGeometry();
-    g.setAttribute(
-      'position',
-      new Float32BufferAttribute([-0.5, 0, -0.5, -0.5, 0, 0.5, 0.5, 0, 0.5, 0.5, 0, -0.5], 3)
-    );
-    g.setIndex([0, 1, 2, 0, 2, 3]);
+    const g = flatSquare();
     const mesh = new InstancedMesh(
       g,
       new ShaderMaterial({
@@ -541,6 +602,54 @@ export class MapView {
     mesh.renderOrder = 3;
     this.scene.add(mesh);
     return mesh;
+  }
+
+  private createMarks(room: number): InstancedMesh {
+    const width = MARK_NAMES.length * TEXELS;
+    const data = new Uint8Array(width * TEXELS * 4);
+    MARK_NAMES.forEach((name, m) => {
+      const pixels = paintMark(name);
+      for (let y = 0; y < TEXELS; y++) {
+        const row = pixels.subarray(y * TEXELS * 4, (y + 1) * TEXELS * 4);
+        data.set(row, (y * width + m * TEXELS) * 4);
+      }
+    });
+    const signs = new DataTexture(data, width, TEXELS);
+    signs.needsUpdate = true;
+    const g = flatSquare();
+    g.setAttribute('mark', this.markNumbers);
+    const mesh = new InstancedMesh(
+      g,
+      new ShaderMaterial({
+        glslVersion: GLSL3,
+        vertexShader: MARK_VERTEX,
+        fragmentShader: MARK_FRAGMENT,
+        depthWrite: false,
+        uniforms: { signs: { value: signs } },
+      }),
+      room
+    );
+    mesh.frustumCulled = false;
+    // Over the shadows, which are see-through, and under everything that stands.
+    mesh.renderOrder = 3.5;
+    mesh.material.transparent = true;
+    mesh.count = 0;
+    this.scene.add(mesh);
+    return mesh;
+  }
+
+  /** Show these signs on the ground, and no others. */
+  setMarks(marks: readonly Mark[]): void {
+    const count = Math.min(marks.length, this.markNumbers.count);
+    for (let i = 0; i < count; i++) {
+      const { name, col, row, turn = 0 } = marks[i];
+      HELPER.matrix.makeRotationY(turn).setPosition(col + 0.5, 0.016, row + 0.5);
+      this.marks.setMatrixAt(i, HELPER.matrix);
+      this.markNumbers.setX(i, MARK_NAMES.indexOf(name));
+    }
+    this.marks.count = count;
+    this.marks.instanceMatrix.needsUpdate = true;
+    this.markNumbers.needsUpdate = true;
   }
 
   private createBars(): InstancedMesh {
@@ -586,6 +695,13 @@ export class MapView {
       keep: [],
       stronghold: [],
     };
+    const perStep = (): Placed[][] => Array.from({ length: SITE_STEPS }, () => []);
+    const rising: Record<Buildable, Placed[][]> = {
+      wall: perStep(),
+      gate: perStep(),
+      tower: perStep(),
+      keep: perStep(),
+    };
     const trees: Placed[] = [];
     const rocks: Placed[] = [];
     this.fixedBlots.length = 0;
@@ -598,7 +714,10 @@ export class MapView {
       for (let col = 0; col < cols; col++) {
         const id = getCell(this.state, col, row)?.structureId as StructureModel | undefined;
         if (id && STRUCTURE_MODELS.includes(id)) {
-          standing[id].push({ col, row });
+          const build = getCell(this.state, col, row)?.build;
+          if (build === undefined || id === 'stronghold') standing[id].push({ col, row });
+          else
+            rising[id][Math.min(SITE_STEPS - 1, Math.floor(build * SITE_STEPS))].push({ col, row });
           // The sun stands on the left, so the blot sticks out on the right.
           blot(col + 0.16, row + 0.06, id === 'stronghold' ? 1.8 : 1.16);
           continue;
@@ -616,15 +735,18 @@ export class MapView {
       trees.push({ col, row });
       blot(col + 0.1, row + 0.06, 0.96);
     }
-    for (const id of STRUCTURE_MODELS) {
-      this.crowds[id].set(standing[id], ({ col, row }, at) => {
+    const put =
+      (id: StructureModel) =>
+      ({ col, row }: Placed, at: Object3D): void => {
         at.position.set(col + 0.5, 0, row + 0.5);
-        at.scale.y = Math.max(0.2, getCell(this.state, col, row)?.build ?? 1);
         if (id === 'stronghold') at.scale.multiplyScalar(STRONGHOLD_SIZE);
         // A gate between walls above and below it opens to the side.
         const across = getCell(this.state, col, row - 1) && getCell(this.state, col, row + 1);
         if (id === 'gate' && across) at.rotation.y = Math.PI / 2;
-      });
+      };
+    for (const id of STRUCTURE_MODELS) this.crowds[id].set(standing[id], put(id));
+    for (const id of BUILDABLE) {
+      this.sites[id].forEach((crowd, step) => crowd.set(rising[id][step], put(id)));
     }
     const grow = ({ col, row }: Placed, at: Object3D): void => {
       at.position.set(
@@ -655,14 +777,19 @@ export class MapView {
       pose.set(swing * 0.75, blow > 0 ? arm : -swing * 0.3, pawn.flash, 0);
     };
     this.crowds.hero.set(heroes, stand);
-    this.crowds.raider.set(raiders, stand);
+    for (const kind of RAIDER_KINDS) {
+      this.crowds[kind].set(
+        raiders.filter((p) => (p.kind ?? 'raider') === kind),
+        stand
+      );
+    }
     this.crowds.arrow.set(arrows, (a, at) => at.position.set(a.x, a.y, a.z));
 
     const pawns = [...heroes, ...raiders];
     let n = 0;
     for (const m of this.fixedBlots) this.blots.setMatrixAt(n++, m);
     for (const p of pawns) {
-      const size = 0.96 * (1 - p.fallen * 0.5);
+      const size = (p.kind === 'brute' ? 1.3 : 0.96) * (1 - p.fallen * 0.5);
       HELPER.matrix.makeScale(size, 1, size * 0.8).setPosition(p.x + 0.06, 0.02, p.z + 0.04);
       this.blots.setMatrixAt(n++, HELPER.matrix);
     }
@@ -672,7 +799,10 @@ export class MapView {
     n = 0;
     const bar = (p: Pawn, side: 0 | 1): void => {
       if (p.health === null || p.fallen > 0) return;
-      this.bars.setMatrixAt(n, HELPER.matrix.identity().setPosition(p.x, 1.5, p.z));
+      this.bars.setMatrixAt(
+        n,
+        HELPER.matrix.identity().setPosition(p.x, p.kind === 'brute' ? 1.75 : 1.5, p.z)
+      );
       this.barValues.setXYZ(n++, p.health, side, p.selected ? 1 : 0);
     };
     // The heroes last, so that no raider's bar ever covers theirs.
