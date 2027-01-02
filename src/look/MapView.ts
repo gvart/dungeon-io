@@ -61,6 +61,8 @@ export interface Pawn {
   work?: Work;
   /** Share of morale left; without it the bar shows health alone. */
   morale?: number;
+  /** Keeps the post he stands on. */
+  guard?: boolean;
   /** About to run away, or running. */
   alarm?: boolean;
 }
@@ -370,7 +372,16 @@ const STRUCTURE_MODELS: readonly StructureModel[] = ['wall', 'gate', 'tower', 'k
 
 const BUILDABLE: readonly Buildable[] = ['wall', 'gate', 'tower', 'keep'];
 type Crowds = Record<
-  StructureModel | RaiderKind | 'hero' | Work | 'tree' | 'rock' | 'arrow' | 'alarm',
+  | StructureModel
+  | RaiderKind
+  | 'hero'
+  | Work
+  | 'tree'
+  | 'rock'
+  | 'arrow'
+  | 'alarm'
+  | 'chosen'
+  | 'banner',
   Crowd
 >;
 
@@ -463,6 +474,8 @@ export class MapView {
       miner: heroes('miner'),
       builder: heroes('builder'),
       alarm: new Crowd(this.scene, MODELS.alarm, 32, [solid, outline], 10),
+      chosen: new Crowd(this.scene, MODELS.chosen, 4, [solid, outline], 1),
+      banner: new Crowd(this.scene, MODELS.banner, 32, [solid, outline], 1),
     };
     const steps = (name: Buildable): Crowd[] =>
       Array.from(
@@ -831,8 +844,17 @@ export class MapView {
         stand
       );
     }
+    const up = heroes.filter((p) => p.fallen === 0);
+    this.crowds.chosen.set(
+      up.filter((p) => p.selected),
+      (p, at) => at.position.set(p.x, 0.02, p.z)
+    );
+    this.crowds.banner.set(
+      up.filter((p) => p.guard && p.walked === null),
+      (p, at) => at.position.set(p.x - 0.4, 0, p.z - 0.34)
+    );
     this.crowds.alarm.set(
-      heroes.filter((p) => p.alarm && p.fallen === 0),
+      up.filter((p) => p.alarm),
       (p, at) => at.position.set(p.x + 0.66, 1.2, p.z)
     );
     for (const kind of RAIDER_KINDS) {

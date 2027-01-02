@@ -103,6 +103,22 @@ const ALARM: Box[] = [
   box([0, 0.24, 0], [0.18, 0.5, 0.16], '#theirs', '#theirsLight'),
 ];
 
+/** A golden frame around the feet of the chosen hero, wide enough to show on every side. */
+const CHOSEN: Box[] = [
+  box([0, 0, -0.62], [1.34, 0.06, 0.1], '#gold', '#goldLight'),
+  box([0, 0, 0.62], [1.34, 0.06, 0.1], '#gold', '#goldLight'),
+  box([-0.62, 0, 0], [0.1, 0.06, 1.14], '#gold', '#goldLight'),
+  box([0.62, 0, 0], [0.1, 0.06, 1.14], '#gold', '#goldLight'),
+];
+
+/** Stands in the ground behind a hero who keeps a post. */
+const BANNER: Box[] = [
+  box([0, 0, 0], [0.07, 1.5, 0.07], '#woodDark', '#woodLight'),
+  box([0, 1.5, 0], [0.12, 0.1, 0.12], '#gold', '#goldLight'),
+  box([0.24, 1.04, 0], [0.42, 0.4, 0.06], '#ours', '#oursLight'),
+  box([0.24, 1.12, 0.035], [0.14, 0.24, 0.01], '#paper'),
+];
+
 /** Raiders are deep red, horn and iron: darker than any ground they stand on. */
 const RAIDER: Box[] = [
   limb('legLeft', 0.22, [-0.13, 0, 0], [0.18, 0.22, 0.2], '#ink'),
@@ -282,6 +298,8 @@ export const MODELS = {
   rock: ROCK,
   arrow: ARROW,
   alarm: ALARM,
+  chosen: CHOSEN,
+  banner: BANNER,
 } as const;
 export type ModelName = keyof typeof MODELS;
 
