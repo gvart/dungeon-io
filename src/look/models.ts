@@ -267,10 +267,12 @@ const TREE: Box[] = [
   box([0, 1.34, 0], [0.16, 0.16, 0.16], '#leafLight'),
 ];
 
+/** Nearly fills its cell, as nobody can walk there: rocks side by side look shut. */
 const ROCK: Box[] = [
-  box([-0.08, 0, 0.02], [0.66, 0.34, 0.56], 'rock', 'rock'),
-  box([-0.14, 0.34, -0.04], [0.38, 0.16, 0.34], 'rock', '#stoneLight'),
-  box([0.3, 0, 0.2], [0.26, 0.18, 0.26], 'rock', '#stoneLight'),
+  box([-0.04, 0, 0.02], [0.88, 0.34, 0.82], 'rock', 'rock'),
+  box([-0.14, 0.34, -0.1], [0.56, 0.26, 0.48], 'rock', '#stoneLight'),
+  box([0.3, 0, 0.3], [0.36, 0.22, 0.36], 'rock', '#stoneLight'),
+  box([-0.34, 0, 0.36], [0.24, 0.14, 0.26], 'rock', '#stoneLight'),
 ];
 
 const ARROW: Box[] = [
