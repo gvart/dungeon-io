@@ -279,8 +279,9 @@ describe('in a run', () => {
       return sum / 60;
     };
     const [none, first, timed] = [() => {}, atOnce, wellTimed].map(mean);
-    console.log(`hero skills, mean waves: none ${none}, at once ${first}, well timed ${timed}`);
     expect(first).toBeGreaterThan(none);
-    expect(timed).toBeGreaterThan(first + 0.5);
+    expect(timed, `none ${none}, at once ${first}, well timed ${timed}`).toBeGreaterThan(
+      first + 0.5
+    );
   }, 120_000);
 });
