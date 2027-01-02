@@ -8,7 +8,7 @@ const names = Object.keys(MODELS) as ModelName[];
 describe('models', () => {
   it.each(names)('%s is light enough for a phone and stands on the ground', (name) => {
     const { position, index } = buildModel(MODELS[name]);
-    const figure = name === 'hero' || name === 'raider';
+    const figure = ['hero', 'raider', 'runner', 'brute'].includes(name);
     expect(index.length / 3).toBeLessThanOrEqual(figure ? 200 : 300);
     const heights = position.filter((_, i) => i % 3 === 1);
     expect(Math.min(...heights)).toBeGreaterThanOrEqual(0);

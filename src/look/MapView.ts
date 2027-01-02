@@ -301,6 +301,9 @@ const POSE = new Vector4();
 type StructureModel = 'wall' | 'gate' | 'tower' | 'keep' | 'stronghold';
 const STRUCTURE_MODELS: readonly StructureModel[] = ['wall', 'gate', 'tower', 'keep', 'stronghold'];
 
+/** The style test has none of the other models yet: they wait for the real fortress. */
+type Shown = Exclude<ModelName, 'runner' | 'brute' | 'scaffold' | 'rubble'>;
+
 interface Placed {
   col: number;
   row: number;
@@ -312,7 +315,7 @@ export class MapView {
   private readonly scene = new Scene();
   private readonly camera = new PerspectiveCamera(LENS, 1, 1, 200);
   private readonly skins = createSkins();
-  private readonly crowds: Record<ModelName, Crowd>;
+  private readonly crowds: Record<Shown, Crowd>;
   private readonly blots: InstancedMesh;
   private readonly bars: InstancedMesh;
   private readonly barValues: InstancedBufferAttribute;

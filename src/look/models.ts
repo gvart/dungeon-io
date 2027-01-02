@@ -87,6 +87,64 @@ const RAIDER: Box[] = [
   limb('arm', 0.5, [0.37, 0.6, 0.17], [0.3, 0.2, 0.08], '#stoneDark', '#stoneLight'),
 ];
 
+/** Runners are thin and lean forward: a hood, a scarf behind, a blade in the hand. */
+const RUNNER: Box[] = [
+  limb('legLeft', 0.3, [-0.08, 0, -0.04], [0.12, 0.3, 0.14], '#ink'),
+  limb('legRight', 0.3, [0.08, 0, -0.04], [0.12, 0.3, 0.14], '#ink'),
+  box([0, 0.27, 0], [0.28, 0.16, 0.22], '#theirsDeep'),
+  box([0, 0.43, 0.06], [0.34, 0.14, 0.24], '#theirsDark', '#theirs'),
+  box([0, 0.55, 0.14], [0.27, 0.22, 0.25], '#theirsDeep', '#theirs'),
+  box([0, 0.6, 0.27], [0.2, 0.1, 0.02], '#ink'),
+  box([-0.05, 0.63, 0.285], [0.06, 0.05, 0.01], '#theirsLight'),
+  box([0.05, 0.63, 0.285], [0.06, 0.05, 0.01], '#theirsLight'),
+  box([0, 0.74, 0.04], [0.15, 0.1, 0.22], '#theirsDark', '#theirs'),
+  box([0, 0.5, -0.17], [0.2, 0.08, 0.24], '#theirs', '#theirsLight'),
+  box([0.03, 0.44, -0.37], [0.14, 0.08, 0.2], '#theirs', '#theirsLight'),
+  box([-0.22, 0.3, -0.06], [0.09, 0.22, 0.12], '#theirsDeep'),
+  limb('arm', 0.5, [0.22, 0.28, 0.06], [0.09, 0.22, 0.12], '#theirsDeep'),
+  limb('arm', 0.5, [0.22, 0.32, 0.3], [0.06, 0.06, 0.36], '#stoneShine', '#paper'),
+];
+
+/** Brutes are as wide as their cell: no neck, an iron belly, a tree trunk for a club. */
+const BRUTE: Box[] = [
+  limb('legLeft', 0.24, [-0.2, 0, 0], [0.26, 0.24, 0.28], '#ink'),
+  limb('legRight', 0.24, [0.2, 0, 0], [0.26, 0.24, 0.28], '#ink'),
+  box([0, 0.2, 0], [0.74, 0.46, 0.48], '#theirsDeep'),
+  box([0, 0.24, 0.25], [0.44, 0.34, 0.03], '#stoneDark', '#stoneLight'),
+  box([0, 0.38, 0.27], [0.12, 0.08, 0.02], '#stoneShine'),
+  box([0, 0.62, -0.04], [0.94, 0.26, 0.54], '#theirsDark', '#theirs'),
+  box([-0.38, 0.88, -0.04], [0.18, 0.08, 0.2], '#stoneDark', '#stoneLight'),
+  box([0.38, 0.88, -0.04], [0.18, 0.08, 0.2], '#stoneDark', '#stoneLight'),
+  box([-0.4, 0.96, -0.04], [0.08, 0.16, 0.08], '#stoneShine'),
+  box([0.4, 0.96, -0.04], [0.08, 0.16, 0.08], '#stoneShine'),
+  box([0, 0.72, 0.16], [0.34, 0.28, 0.3], '#theirsDeep', '#theirs'),
+  box([-0.08, 0.84, 0.315], [0.08, 0.06, 0.01], '#theirsLight'),
+  box([0.08, 0.84, 0.315], [0.08, 0.06, 0.01], '#theirsLight'),
+  box([0, 0.72, 0.32], [0.24, 0.07, 0.03], '#stoneShine'),
+  box([-0.5, 0.2, 0.02], [0.2, 0.44, 0.26], '#theirsDeep'),
+  limb('arm', 0.62, [0.5, 0.2, 0.02], [0.2, 0.44, 0.26], '#theirsDeep'),
+  limb('arm', 0.62, [0.52, 0.16, 0.22], [0.1, 0.5, 0.1], '#woodDark'),
+  limb('arm', 0.62, [0.52, 0.62, 0.22], [0.26, 0.5, 0.26], 'bark', '#woodLight'),
+  limb('arm', 0.62, [0.52, 0.78, 0.22], [0.32, 0.08, 0.32], '#stoneDark', '#stoneLight'),
+];
+
+/** Stands around a site until the structure in it is done. */
+const SCAFFOLD: Box[] = [
+  ...corners(0.47, 0, [0.08, 0.95, 0.08], '#woodLight', '#dirtLight'),
+  box([0, 0.72, 0.47], [1.02, 0.06, 0.06], '#woodLight', '#dirtLight'),
+  box([0, 0.72, -0.47], [1.02, 0.06, 0.06], '#woodLight', '#dirtLight'),
+  box([-0.47, 0.6, 0], [0.06, 0.06, 1.02], '#woodLight', '#dirtLight'),
+  box([0.47, 0.6, 0], [0.06, 0.06, 1.02], '#woodLight', '#dirtLight'),
+];
+
+/** Lies at the foot of what is badly hurt. */
+const RUBBLE: Box[] = [
+  box([-0.34, 0, 0.56], [0.2, 0.13, 0.16], 'rock', '#stoneLight'),
+  box([-0.12, 0, 0.6], [0.12, 0.08, 0.12], 'rock', '#stoneLight'),
+  box([0.28, 0, 0.58], [0.16, 0.11, 0.14], 'rock', '#stoneLight'),
+  box([0.58, 0, 0.2], [0.14, 0.1, 0.18], 'rock', '#stoneLight'),
+];
+
 const WALL: Box[] = [
   box([0, 0, 0], [1, 0.72, 1], 'stone', 'stoneTop'),
   ...corners(0.36, 0.72, [0.28, 0.18, 0.28], 'stone', '#stoneShine'),
@@ -171,6 +229,10 @@ const ARROW: Box[] = [
 export const MODELS = {
   hero: HERO,
   raider: RAIDER,
+  runner: RUNNER,
+  brute: BRUTE,
+  scaffold: SCAFFOLD,
+  rubble: RUBBLE,
   wall: WALL,
   gate: GATE,
   tower: TOWER,
