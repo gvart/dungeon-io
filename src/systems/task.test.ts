@@ -14,6 +14,7 @@ import {
   commandMove,
   describeTask,
   type GatherNode,
+  stepAside,
   tickWorld,
 } from './task';
 import { type TerrainType } from './terrain';
@@ -62,6 +63,56 @@ describe('move task', () => {
     run(s1, t1, [h1], [], 25);
     run(s2, t2, [h2], [], 25);
     expect(h1).toEqual(h2);
+  });
+});
+
+describe('a building placed on a hero', () => {
+  /** Two heroes at (5,5), on whom `defId` is placed; then two seconds pass. */
+  function buildOn(defId: string, order?: (s: FortressState, t: TerrainType[], h: Hero) => void) {
+    const s = createInitialFortress(1);
+    const t = grass(s);
+    const heroes = ['a', 'b'].map((id) => makePlayerHero(id, id, baselineAttributes(), 5, 5));
+    order?.(s, t, heroes[0]);
+    expect(placeStructure(s, t, 5, 5, defId)).toBe(true);
+    stepAside(s, t, heroes, 5, 5);
+    run(s, t, heroes, [], 20);
+    return { s, t, heroes, cells: heroes.map((h) => [h.col, h.row]) };
+  }
+
+  it('makes those standing there step aside, each to a cell of their own', () => {
+    const { s, t, heroes, cells } = buildOn('wall');
+    expect(cells).toEqual([
+      [5, 4],
+      [6, 5],
+    ]);
+    expect(heroes.map((h) => h.task.kind)).toEqual(['idle', 'idle']);
+    expect(commandMove(s, t, heroes[0], 0, 0)).toBe(true);
+  });
+
+  it('moves the post of a guard along', () => {
+    const { heroes } = buildOn('wall', (s, t, h) => commandGuard(s, t, h, 5, 5));
+    expect(heroes[0]).toMatchObject({ col: 5, row: 4 });
+    expect(heroes[0].task).toMatchObject({ kind: 'guard', targetCol: 5, targetRow: 4 });
+  });
+
+  it('leaves them in a gate, and on their way', () => {
+    expect(buildOn('gate').cells).toEqual([
+      [5, 5],
+      [5, 5],
+    ]);
+    const { heroes } = buildOn('wall', (s, t, h) => commandMove(s, t, h, 5, 9));
+    expect(heroes[0].task).toMatchObject({ kind: 'move', targetCol: 5, targetRow: 9 });
+  });
+
+  it('leaves them where they are when all around is blocked', () => {
+    const { heroes, cells } = buildOn('wall', (s, t) => {
+      for (const i of [4, 6]) t[indexOf(s, i, 5)] = t[indexOf(s, 5, i)] = 'water';
+    });
+    expect(cells).toEqual([
+      [5, 5],
+      [5, 5],
+    ]);
+    expect(heroes.map((h) => h.task.kind)).toEqual(['idle', 'idle']);
   });
 });
 
