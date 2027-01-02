@@ -7,16 +7,7 @@ import Phaser from 'phaser';
 import { RAID_RULES } from '../data/enemies';
 import { FORTRESS_SKILLS } from '../data/fortressSkills';
 import { canDraw } from './canDraw';
-import {
-  inRanks,
-  isHeroUp,
-  pawnTurn,
-  placeOf,
-  type Point,
-  rest,
-  type Walk,
-  walkTo,
-} from './motion';
+import { isHeroUp, placeOf, type Point } from './motion';
 import {
   castSkill,
   type Fighter,
@@ -27,31 +18,17 @@ import {
 } from '../systems/raid';
 import { commandMove } from '../systems/task';
 import { HudScene, type HudPort } from './HudScene';
-import { type Arrow, MapView, type Pawn } from './MapView';
+import { type Arrow, MapView } from './MapView';
 import type { NumberAt } from './numbers';
 import { createTestFight, type TestFight } from './testFight';
+import { type Member, Troupe } from './troupe';
 
 const STEP_MS = 100;
 /** How long the reason for a refused skill is shown. */
 const REFUSAL_MS = 2000;
 const MAX_STEPS = 5;
-const BLOW_MS = 380;
-const FLASH_MS = 160;
-const FALL_MS = 500;
 const ARROW_MS = 450;
 const RESULTS = { won: 'Raid beaten!', lost: 'Fortress lost', withdrawn: 'They gave up' };
-
-/** What the eye sees of a unit between two ticks of the rules. */
-interface Shown extends Walk {
-  turn: number;
-  blowMs: number;
-  cooldownMs: number;
-  flashMs: number;
-  fallMs: number;
-  /** Where it stands beside its place, and where it should, if several share a cell. */
-  off: Point;
-  offGoal: Point;
-}
 
 interface FlyingArrow extends Arrow {
   ageMs: number;
@@ -60,7 +37,7 @@ interface FlyingArrow extends Arrow {
 class StyleTest implements HudPort {
   private fight!: TestFight;
   private view!: MapView;
-  private readonly shown = new Map<string, Shown>();
+  private troupe = new Troupe();
   private arrows: FlyingArrow[] = [];
   private landing: { events: RaidEvent[]; inMs: number }[] = [];
   private acc = 0;
@@ -87,7 +64,7 @@ class StyleTest implements HudPort {
     this.view.setDusk(1);
     this.view.canvas.style.cssText += ';position:absolute;inset:0;z-index:0';
     this.host.prepend(this.view.canvas);
-    this.shown.clear();
+    this.troupe = new Troupe();
     this.arrows = [];
     this.landing = [];
     this.acc = 0;
@@ -97,7 +74,7 @@ class StyleTest implements HudPort {
     this.view.resize(this.size.w, this.size.h);
     const hold = this.hold();
     this.view.lookAt(hold.x, hold.z);
-    this.observe();
+    this.troupe.observe(this.members());
   }
 
   private hold(): { x: number; z: number } {
@@ -114,7 +91,7 @@ class StyleTest implements HudPort {
     while (this.acc >= STEP_MS) {
       this.acc -= STEP_MS;
       const events = tickRaid(raid, state, terrain, STEP_MS);
-      this.observe();
+      this.troupe.observe(this.members());
       this.react(events);
     }
     this.age(dtMs);
@@ -151,9 +128,9 @@ class StyleTest implements HudPort {
     let best: Fighter | null = null;
     let nearest = 26;
     for (const f of this.fight.raid.fighters.filter(isHeroUp)) {
-      const s = this.shown.get(f.hero.id);
-      if (!s) continue;
-      const p = this.view.screenAt(s.to.x + s.off.x, 0.5, s.to.z + s.off.z);
+      const at = this.troupe.spot(f.hero.id);
+      if (!at) continue;
+      const p = this.view.screenAt(at.x, 0.5, at.z);
       const apart = Math.hypot(p.x - x, p.y - y);
       if (apart < nearest) [best, nearest] = [f, apart];
     }
@@ -187,6 +164,7 @@ class StyleTest implements HudPort {
       return;
     }
     this.refusal = { text: '', leftMs: 0 };
+    this.troupe.refresh(this.members());
     if (skillId !== 'volley') {
       this.react(events);
       return;
@@ -195,8 +173,7 @@ class StyleTest implements HudPort {
     this.rainArrows(events);
     this.landing.push({ events, inMs: ARROW_MS });
     for (const event of events) {
-      const s = event.type === 'raiderFell' ? this.shown.get(event.raiderId) : undefined;
-      if (s) s.fallMs = -ARROW_MS;
+      if (event.type === 'raiderFell') this.troupe.fallIn(event.raiderId, ARROW_MS);
     }
   }
 
@@ -213,72 +190,50 @@ class StyleTest implements HudPort {
   private rainArrows(events: readonly RaidEvent[]): void {
     for (const event of events) {
       if (event.type !== 'raiderHit') continue;
-      const s = this.shown.get(event.raiderId);
-      if (!s) continue;
+      const at = this.troupe.spot(event.raiderId);
+      if (!at) continue;
       for (const [dx, dz, late] of [
         [-0.2, 0.1, 0],
         [0.18, -0.12, 90],
         [0.02, 0.22, 170],
       ]) {
         this.arrows.push({
-          x: s.to.x + s.off.x + dx,
+          x: at.x + dx,
           y: 9,
-          z: s.to.z + s.off.z + dz,
+          z: at.z + dz,
           ageMs: -late,
         });
       }
     }
   }
 
-  /** Take over where everybody is after a tick. */
-  private observe(): void {
+  /** Everybody in the fight, as the rules have it now. */
+  private members(): Member[] {
     const { raid, state } = this.fight;
-    const note = (id: string, at: { x: number; z: number }, cooldownMs: number, every: number) => {
-      const s = this.shown.get(id);
-      if (!s) {
-        this.shown.set(id, {
-          from: at,
-          to: at,
-          turn: 0,
-          walked: 0,
-          walking: false,
-          blowMs: BLOW_MS,
-          cooldownMs,
-          flashMs: 0,
-          fallMs: 0,
-          off: { x: 0, z: 0 },
-          trail: [at],
-          offGoal: { x: 0, z: 0 },
-        });
-        return;
-      }
-      walkTo(s, at);
-      // A cooldown that starts anew means that a blow was struck just now.
-      if (cooldownMs > s.cooldownMs && cooldownMs > every - STEP_MS) s.blowMs = 0;
-      s.cooldownMs = cooldownMs;
-    };
-    // Who fell is not noted any more: it must lie still, not go over its last step again.
-    for (const s of this.shown.values()) rest(s);
-    for (const f of raid.fighters) {
-      if (!isHeroUp(f)) continue;
-      const at = placeOf(f.hero, f.step ?? f.hero.task, state.cols);
-      note(f.hero.id, at, f.cooldownMs, RAID_RULES.heroAttackIntervalMs);
-    }
-    for (const r of raid.raiders) {
-      if (r.hp > 0)
-        note(r.id, placeOf(r, r.step, state.cols), r.cooldownMs, r.def.attackIntervalMs);
-    }
-    this.spreadOut();
-  }
-
-  /** Raiders who share a cell stand beside each other, and so do heroes. */
-  private spreadOut(): void {
-    const { raid } = this.fight;
-    const ours = raid.fighters.filter(isHeroUp).map((f) => this.shown.get(f.hero.id)!);
-    const theirs = raid.raiders.filter((r) => r.hp > 0).map((r) => this.shown.get(r.id)!);
-    for (const side of [ours, theirs]) {
-      inRanks(side.map((s) => s.trail)).forEach((off, i) => (side[i].offGoal = off));
-    }
+    return [
+      ...raid.fighters.map(
+        (f): Member => ({
+          id: f.hero.id,
+          side: 'ours',
+          at: placeOf(f.hero, f.step ?? f.hero.task, state.cols),
+          hp: f.hp,
+          maxHp: f.maxHp,
+          cooldownMs: f.cooldownMs,
+          intervalMs: RAID_RULES.heroAttackIntervalMs,
+        })
+      ),
+      ...raid.raiders.map(
+        (r): Member => ({
+          id: r.id,
+          side: 'theirs',
+          at: placeOf(r, r.step, state.cols),
+          hp: r.hp,
+          maxHp: r.def.hp,
+          cooldownMs: r.cooldownMs,
+          intervalMs: r.def.attackIntervalMs,
+        })
+      ),
+    ];
   }
 
   private react(events: readonly RaidEvent[]): void {
@@ -302,27 +257,16 @@ class StyleTest implements HudPort {
         if (event.type === 'raiderHit' && event.crit) sum.colour = 'goldLight';
         sums.set(id, sum);
       } else if (event.type === 'heroHealed') {
-        const s = this.shown.get(event.heroId);
-        if (s) {
-          const { amount } = event;
-          this.number(
-            { x: s.to.x + s.off.x, z: s.to.z + s.off.z },
-            {
-              key: `heal ${event.heroId}`,
-              amount,
-              before: '+',
-              colour: 'heal',
-            }
-          );
-        }
+        const at = this.troupe.spot(event.heroId);
+        const key = `heal ${event.heroId}`;
+        if (at) this.number(at, { key, amount: event.amount, before: '+', colour: 'heal' });
       }
     }
     for (const [id, { damage, colour }] of sums) {
-      const s = this.shown.get(id);
-      if (!s) continue;
-      s.flashMs = FLASH_MS;
+      const at = this.troupe.spot(id);
+      if (!at) continue;
+      this.troupe.hit(id);
       const after = colour === 'goldLight' ? '!' : undefined;
-      const at = { x: s.to.x + s.off.x, z: s.to.z + s.off.z };
       this.number(at, { key: id, amount: damage, after, colour });
     }
   }
@@ -333,21 +277,7 @@ class StyleTest implements HudPort {
   }
 
   private age(dtMs: number): void {
-    const { raid } = this.fight;
-    const units = [
-      ...raid.fighters.map((f) => ({ id: f.hero.id, hp: f.hp })),
-      ...raid.raiders.map((r) => ({ id: r.id, hp: r.hp })),
-    ];
-    for (const { id, hp } of units) {
-      const s = this.shown.get(id);
-      if (!s) continue;
-      s.blowMs += dtMs;
-      s.flashMs = Math.max(0, s.flashMs - dtMs);
-      if (hp <= 0) s.fallMs += dtMs;
-      const share = 1 - Math.exp(-dtMs / 180);
-      s.off.x += (s.offGoal.x - s.off.x) * share;
-      s.off.z += (s.offGoal.z - s.off.z) * share;
-    }
+    this.troupe.age(dtMs);
     for (const l of this.landing) {
       l.inMs -= dtMs;
       if (l.inMs <= 0) this.react(l.events);
@@ -366,7 +296,7 @@ class StyleTest implements HudPort {
     const hold = this.hold();
     const near = this.fight.raid.raiders
       .filter((r) => r.hp > 0)
-      .map((r) => this.shown.get(r.id)!.to)
+      .flatMap((r) => this.troupe.spot(r.id) ?? [])
       .sort(
         (a, b) => Math.hypot(a.x - hold.x, a.z - hold.z) - Math.hypot(b.x - hold.x, b.z - hold.z)
       )
@@ -379,41 +309,14 @@ class StyleTest implements HudPort {
   }
 
   private draw(): void {
-    const { raid } = this.fight;
-    const share = this.acc / STEP_MS;
-    const ours = raid.fighters.filter(isHeroUp).map((f) => this.shown.get(f.hero.id)!.to);
-    const theirs = raid.raiders.filter((r) => r.hp > 0).map((r) => this.shown.get(r.id)!.to);
-    const pawn = (id: string, hp: number, maxHp: number, foes: { x: number; z: number }[]) => {
-      const s = this.shown.get(id);
-      if (!s || s.fallMs > FALL_MS + 400) return [];
-      const x = s.from.x + (s.to.x - s.from.x) * share + s.off.x;
-      const z = s.from.z + (s.to.z - s.from.z) * share + s.off.z;
-      if (hp > 0) s.turn = pawnTurn(s.turn, s, foes);
-      const result: Pawn = {
-        x,
-        z,
-        turn: s.turn,
-        walked: s.walking ? s.walked : null,
-        strike: s.blowMs < BLOW_MS ? s.blowMs / BLOW_MS : 0,
-        flash: s.flashMs / FLASH_MS,
-        // Raiders come in bands: their bars only show once they are hurt.
-        health: hp > 0 && (foes === theirs || hp < maxHp) ? hp / maxHp : null,
-        fallen: Math.min(1, Math.max(0, s.fallMs / FALL_MS)),
-        selected: id === this.selected,
-      };
-      return [result];
-    };
-    this.view.render(
-      raid.fighters.flatMap((f) => pawn(f.hero.id, f.hp, f.maxHp, theirs)),
-      raid.raiders.flatMap((r) => pawn(r.id, r.hp, r.def.hp, ours)),
-      this.arrows
-    );
+    const { heroes, raiders } = this.troupe.pawns(this.acc / STEP_MS, this.selected);
+    this.view.render(heroes, raiders, this.arrows);
   }
 
   /** For measuring from outside the page. */
   stats(): object {
     const { raid } = this.fight;
-    const { x, z } = this.shown.get(raid.fighters[0].hero.id)!.to;
+    const { x, z } = this.troupe.spot(raid.fighters[0].hero.id)!;
     return {
       ...this.view.stats(),
       clockMs: raid.clockMs,
