@@ -12,6 +12,7 @@ import { WAVES } from '../data/waves';
 import { MORALE } from '../data/morale';
 import type { FortressState } from './grid';
 import type { Hero } from './hero';
+import { drawCards, type LootCard, takeCard, type WornInRun } from './loot';
 import { addMorale, isStanding } from './morale';
 import { type RaidEvent, type RaidState, settleHeroes, startRaid, tickRaid } from './raid';
 import { mulberry32 } from './rng';
@@ -31,6 +32,10 @@ export interface RunState {
   felledBefore: number;
   /** Time played, breaks included. */
   clockMs: number;
+  /** Cards to choose from after a beaten wave; the break waits for it. */
+  cards: LootCard[] | null;
+  /** What heroes wear from cards, for this run only. */
+  worn: WornInRun;
   over: boolean;
 }
 
@@ -97,6 +102,8 @@ export function startRun(
       beaten: 0,
       felledBefore: 0,
       clockMs: 0,
+      cards: null,
+      worn: new Map(),
       over: false,
     }
   );
@@ -126,7 +133,7 @@ export function tickRun(
   terrain: readonly TerrainType[],
   dtMs: number
 ): RaidEvent[] {
-  if (run.over) return [];
+  if (run.over || run.cards) return [];
   run.clockMs += dtMs;
   if (isBreak(run)) {
     run.breakLeftMs = Math.max(0, run.breakLeftMs - dtMs);
@@ -149,8 +156,18 @@ export function tickRun(
       f.hp += amount;
       events.push({ type: 'heroHealed', heroId: f.hero.id, amount });
     }
+    if (outcome === 'won') run.cards = drawCards(run.seed, run.wave, fighters, run.worn);
   }
   return events;
+}
+
+/** Take one of the cards, which starts the clock of the break. */
+export function chooseCard(run: RunState, state: FortressState, index: number): boolean {
+  const card = run.cards?.[index];
+  if (!card || run.over) return false;
+  takeCard(card, run.raid.fighters, run.worn, state);
+  run.cards = null;
+  return true;
 }
 
 /** Call the next wave before the break is over, for a small bonus. */
@@ -159,7 +176,7 @@ export function callNextWave(
   state: FortressState,
   terrain: readonly TerrainType[]
 ): boolean {
-  if (!isBreak(run)) return false;
+  if (!isBreak(run) || run.cards) return false;
   enterNextWave(run, state, terrain);
   if (run.over) return false;
   state.resources += WAVES.earlyBonus;
@@ -186,7 +203,8 @@ function enterNextWave(run: RunState, state: FortressState, terrain: readonly Te
     terrain,
     heroes,
     waveSeed(run.seed, wave),
-    waveGroups(run.seed, wave)
+    waveGroups(run.seed, wave),
+    run.worn
   );
   run.breakLeftMs = 0;
   if (!raid) {

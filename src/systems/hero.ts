@@ -22,7 +22,7 @@ import {
   deriveStats,
   sumStatMods,
 } from '../data/attributes';
-import { GEAR, type GearSlot, getGear } from '../data/gear';
+import { GEAR, GEAR_SLOTS, type GearSlot, getGear } from '../data/gear';
 import { getSkill, MAX_SKILL_SLOTS, SKILL_IDS } from '../data/skills';
 import { mulberry32 } from './rng';
 import type { TaskState } from './task';
@@ -102,20 +102,23 @@ export function makePlayerHero(id: string, name: string, attr: Attributes, col =
   };
 }
 
+/** Stat mods of what a hero wears for now in place of their own gear, by slot. */
+export type Worn = Partial<Record<GearSlot, Partial<DerivedStats>>>;
+
 /** Flat stat bonus a hero gets from equipped gear and slotted passive skills. */
-function gearAndSkillBonus(hero: Hero): Partial<DerivedStats> {
+function gearAndSkillBonus(hero: Hero, worn: Worn): Partial<DerivedStats> {
   const mods: Array<Partial<DerivedStats> | undefined> = [];
-  for (const slot of Object.keys(hero.equipment) as GearSlot[]) {
+  for (const slot of GEAR_SLOTS) {
     const id = hero.equipment[slot];
-    if (id) mods.push(getGear(id)?.mods);
+    mods.push(worn[slot] ?? (id ? getGear(id)?.mods : undefined));
   }
   for (const id of hero.skills) mods.push(getSkill(id)?.mods);
   return sumStatMods(mods);
 }
 
 /** Derived stats for a hero: attributes + level + gear/skills, scaled by stars. */
-export function heroStats(hero: Hero): DerivedStats {
-  const base = deriveStats(hero.attributes, hero.level, gearAndSkillBonus(hero));
+export function heroStats(hero: Hero, worn: Worn = {}): DerivedStats {
+  const base = deriveStats(hero.attributes, hero.level, gearAndSkillBonus(hero, worn));
   const starMul = 1 + STAR_POWER_PER_STAR * hero.stars;
   return { ...base, hp: base.hp * starMul, attack: base.attack * starMul };
 }

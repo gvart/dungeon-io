@@ -37,7 +37,7 @@ import { FORTRESS_SKILLS, type FortressSkillDef } from '../data/fortressSkills';
 import { MORALE } from '../data/morale';
 import { getStructure, STRONGHOLD_ID } from '../data/structures';
 import { damageStructure, type FortressState, getCell, inBounds, indexOf, isCleared } from './grid';
-import { grantExp, type Hero, heroStats, idleTask } from './hero';
+import { grantExp, type Hero, heroStats, idleTask, type Worn } from './hero';
 import { addMorale, inFight, isStanding, type Morale, shakenByBlow, shakenByFall } from './morale';
 import { findPath, isWalkable } from './pathfind';
 import { mulberry32 } from './rng';
@@ -210,7 +210,8 @@ export function startRaid(
   terrain: readonly TerrainType[],
   heroes: readonly Hero[],
   seed: number,
-  groups: readonly RaidGroup[] = FIRST_RAID
+  groups: readonly RaidGroup[] = FIRST_RAID,
+  worn: ReadonlyMap<string, Worn> = new Map()
 ): RaidState | null {
   const hold = strongholdCell(state);
   if (hold < 0) return null;
@@ -219,7 +220,7 @@ export function startRaid(
   if (starts.length === 0) return null;
 
   const fighters = heroes.map((hero): Fighter => {
-    const { hp, attack, critPct, moveSpeed } = heroStats(hero);
+    const { hp, attack, critPct, moveSpeed } = heroStats(hero, worn.get(hero.id));
     return {
       hero,
       hp,
