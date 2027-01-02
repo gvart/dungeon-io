@@ -21,7 +21,7 @@ import { arrowRangeAt, raidRoute, type RaidEvent, type RaidState } from '../syst
 import { terrainAt, type TerrainType } from '../systems/terrain';
 import { Battle } from './Battle';
 import { damageStep, SITE_STEPS } from './carve';
-import { type Mark, MapView, type RaiderKind } from './MapView';
+import { type Hurt, type Mark, MapView, type RaiderKind } from './MapView';
 import { placeOf, type Point } from './motion';
 import { NumberLabels } from './NumberLabels';
 import type { FragileStage } from './SpareStage';
@@ -159,6 +159,15 @@ export class LookStage implements FragileStage {
     this.view.syncStructures((col, row) => structureHealth(state.cells[row * state.cols + col]));
   }
 
+  private hurt(): Hurt[] {
+    const { cells, cols } = this.parts.state;
+    return cells.flatMap((cell, i) =>
+      cell?.damage
+        ? [{ col: i % cols, row: Math.floor(i / cols), health: structureHealth(cell) }]
+        : []
+    );
+  }
+
   /** What is to be seen of the structures: changes with each step of damage and of building. */
   private structuresNow(): string {
     return this.parts.state.cells
@@ -187,6 +196,7 @@ export class LookStage implements FragileStage {
       this.marksStale = true;
     }
     if (this.structuresNow() !== this.structuresDrawn) this.structuresChanged();
+    this.view.setHurt(this.hurt());
   }
 
   refuse(col: number, row: number): void {

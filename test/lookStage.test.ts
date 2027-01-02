@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import './phaserHeadless';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Arrow, Mark, Pawn } from '../src/look/MapView';
+import type { Arrow, Hurt, Mark, Pawn } from '../src/look/MapView';
 import { LookStage } from '../src/look/LookStage';
 import type { MapFigures, StageParts } from '../src/scenes/fortress/MapStage';
-import { createInitialFortress, type FortressState } from '../src/systems/grid';
+import { createInitialFortress, type FortressState, structureHealth } from '../src/systems/grid';
 import { createStarterRoster, type Hero } from '../src/systems/hero';
 import type { Raider, RaidState } from '../src/systems/raid';
 import type { TerrainType } from '../src/systems/terrain';
@@ -14,6 +14,7 @@ const drawn = vi.hoisted(() => ({
   heroes: [] as Pawn[],
   raiders: [] as Pawn[],
   marks: [] as Mark[],
+  hurt: [] as Hurt[],
   structures: 0,
 }));
 vi.mock('../src/look/MapView', () => ({
@@ -27,6 +28,9 @@ vi.mock('../src/look/MapView', () => ({
     }
     setMarks(marks: Mark[]): void {
       drawn.marks = marks;
+    }
+    setHurt(hurt: Hurt[]): void {
+      drawn.hurt = hurt;
     }
     render(heroes: Pawn[], raiders: Pawn[], _: Arrow[]): void {
       Object.assign(drawn, { heroes, raiders });
@@ -144,6 +148,15 @@ describe('the real fortress in the new look', () => {
     stage.syncMarks(false);
     stage.syncMarks(false);
     expect(drawn.structures).toBe(before + 1);
+  });
+
+  it('shows the first scratch of a wall, and no bar on a whole one', () => {
+    state.cells[20] = { structureId: 'wall', damage: 1 };
+    state.cells[21] = { structureId: 'wall' };
+    stage.syncMarks(false);
+    const [col, row] = [20 % state.cols, Math.floor(20 / state.cols)];
+    expect(drawn.hurt).toEqual([{ col, row, health: structureHealth(state.cells[20]) }]);
+    expect(drawn.hurt[0].health).toBeLessThan(1);
   });
 
   it('marks a refused cell for a moment', () => {

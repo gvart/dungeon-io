@@ -67,6 +67,12 @@ export interface Pawn {
   /** About to run away, or running. */
   alarm?: boolean;
 }
+/** A structure that is not whole, and the share of its health that is left. */
+export interface Hurt {
+  col: number;
+  row: number;
+  health: number;
+}
 export type Work = 'woodcutter' | 'miner' | 'builder';
 const HERO_KINDS: readonly ('hero' | Work)[] = ['hero', 'woodcutter', 'miner', 'builder'];
 export type RaiderKind = 'raider' | 'runner' | 'brute';
@@ -237,7 +243,7 @@ void main() {
 
 /** Health bars: always the same size on the map, always in front. */
 const BAR_VERTEX = /* glsl */ `
-in vec4 bar; // health, side, selected, morale or -1
+in vec4 bar; // health, whose (0 ours, 1 theirs, 2 a structure's), selected, morale or -1
 out vec2 vAt;
 flat out vec4 vBar;
 void main() {
@@ -268,7 +274,7 @@ void main() {
   bool rim = vAt.x < 0.05 || vAt.x > 0.95 || down < 0.24 ||
     (vBar.w < 0.0 ? down > 0.76 : (down > 0.76 && down < 1.0) || down > 1.31);
   bool trouble = vBar.y < 0.5 && vBar.x < 0.35;
-  vec3 full = vBar.y > 0.5 || trouble ? theirs : ours;
+  vec3 full = vBar.y > 1.5 ? gold : vBar.y > 0.5 || trouble ? theirs : ours;
   if (second) full = courage;
   vec3 c = (vAt.x - 0.05) / 0.9 < (second ? vBar.w : vBar.x) ? full : empty;
   colour = vec4(rim ? (vBar.z > 0.5 ? gold : trouble ? paper : ink) : c, 1.0);
@@ -415,6 +421,7 @@ export class MapView {
   private readonly blots: InstancedMesh;
   private readonly bars: InstancedMesh;
   private readonly barValues: InstancedBufferAttribute;
+  private scarred: readonly Hurt[] = [];
   private readonly border: BorderCell[];
   private readonly fixedBlots: Matrix4[] = [];
   private readonly dusk = new Vector3(1, 1, 1);
@@ -514,7 +521,7 @@ export class MapView {
     this.marks = this.createMarks(cells);
     this.scene.add(new Mesh(this.buildGround(), this.material({ side: DoubleSide })));
     this.blots = this.createBlots(cells + this.border.length + 96);
-    this.barValues = new InstancedBufferAttribute(new Float32Array(96 * 4), 4);
+    this.barValues = new InstancedBufferAttribute(new Float32Array((cells + 96) * 4), 4);
     this.bars = this.createBars();
     this.target.set(state.cols / 2, 0, state.rows / 2);
     this.syncStructures();
@@ -904,6 +911,10 @@ export class MapView {
       );
       this.barValues.setXYZW(n++, p.health, side, p.selected ? 1 : 0, p.morale ?? -1);
     };
+    for (const { col, row, health } of this.scarred) {
+      this.bars.setMatrixAt(n, HELPER.matrix.identity().setPosition(col + 0.5, 1.2, row + 0.5));
+      this.barValues.setXYZW(n++, health, 2, 0, -1);
+    }
     // The heroes last, so that no raider's bar ever covers theirs.
     for (const p of raiders) bar(p, 1);
     for (const p of heroes) bar(p, 0);
@@ -911,6 +922,11 @@ export class MapView {
     this.bars.instanceMatrix.needsUpdate = true;
     this.barValues.needsUpdate = true;
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Give these structures a bar, so that it shows at a glance what to mend. */
+  setHurt(hurt: readonly Hurt[]): void {
+    this.scarred = hurt;
   }
 
   /** The light of a raid: 0 is day, 1 is dusk. */
