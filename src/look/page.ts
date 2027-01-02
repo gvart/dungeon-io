@@ -244,6 +244,11 @@ class StyleTest implements HudPort {
       if (cooldownMs > s.cooldownMs && cooldownMs > every - STEP_MS) s.blowMs = 0;
       s.cooldownMs = cooldownMs;
     };
+    // Who fell is not noted any more: it must lie still, not go over its last step again.
+    for (const s of this.shown.values()) {
+      s.from = s.to;
+      s.walking = false;
+    }
     for (const f of raid.fighters) {
       if (!isHeroUp(f)) continue;
       const at = placeOf(f.hero, f.step ?? f.hero.task, state.cols);
