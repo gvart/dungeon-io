@@ -85,7 +85,11 @@ export interface Arrow {
   x: number;
   y: number;
   z: number;
+  /** Where it flies; without it straight down. */
+  way?: { x: number; y: number; z: number };
 }
+
+const DOWN = new Vector3(0, -1, 0);
 
 /** Dots per CSS pixel: 1 gives hard pixels on every phone, and little to fill. */
 const DOTS = 1;
@@ -865,7 +869,12 @@ export class MapView {
         stand
       );
     }
-    this.crowds.arrow.set(arrows, (a, at) => at.position.set(a.x, a.y, a.z));
+    this.crowds.arrow.set(arrows, (a, at) => {
+      at.position.set(a.x, a.y, a.z);
+      if (!a.way) return;
+      const way = new Vector3(a.way.x, a.way.y, a.way.z).normalize();
+      at.quaternion.setFromUnitVectors(DOWN, way);
+    });
 
     const pawns = [...heroes, ...raiders];
     let n = 0;

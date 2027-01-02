@@ -37,7 +37,7 @@ import { type HeroWorld, loadHeroes, saveHeroes } from '../systems/heroSave';
 import { hasHeroPlace, noPlaceReason, sendAway } from '../systems/housing';
 import { isShutIn, startCell } from '../systems/startCell';
 import { FortressRaid } from './fortress/FortressRaid';
-import type { MapFigures, MapStage } from './fortress/MapStage';
+import { MAKE_STAGE, type MakeStage, type MapFigures, type MapStage } from './fortress/MapStage';
 import { PhaserStage } from './fortress/PhaserStage';
 import { MapInput } from './fortress/MapInput';
 import { MAX_STEPS_PER_FRAME, STEP_MS } from './fortress/simStep';
@@ -98,7 +98,15 @@ export class FortressScene extends BaseScene {
     this.uiCamera = this.cameras.add(0, 0, this.scale.width, this.scale.height);
     this.extraCameras.push(this.uiCamera);
     this.enter();
-    this.map = new PhaserStage(this, this.state, this.terrain, this.uiCamera, MAP_INSETS);
+    const makeStage = this.registry.get(MAKE_STAGE) as MakeStage | undefined;
+    const parts = {
+      scene: this,
+      state: this.state,
+      terrain: this.terrain,
+      uiCamera: this.uiCamera,
+      insets: MAP_INSETS,
+    };
+    this.map = makeStage?.(parts) ?? new PhaserStage(parts);
     this.uiLayer = this.add.container(0, 0);
     this.uiLayer.cameraFilter |= this.cameras.main.id;
 

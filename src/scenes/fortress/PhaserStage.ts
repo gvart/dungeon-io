@@ -4,14 +4,13 @@ import { getStructure, STRONGHOLD_ID } from '../../data/structures';
 import { type FortressState, getCell, inBounds, structureBuildProgress } from '../../systems/grid';
 import { isStanding } from '../../systems/morale';
 import type { RaidEvent, RaidState } from '../../systems/raid';
-import type { TerrainType } from '../../systems/terrain';
 import { COLORS, FONT_FAMILY, HEX } from '../../ui/theme';
 import { CELL, cellCenter, PAWN_RADIUS, type Point, stepPos } from './cells';
 import { FightEffects } from './FightEffects';
 import { HeroAppearances } from './heroAppearance';
 import { HeroSprite } from './HeroSprite';
-import { MapCamera, type MapInsets } from './MapCamera';
-import type { MapFigures, MapStage, ScreenPoint, Spot } from './MapStage';
+import { MapCamera } from './MapCamera';
+import type { MapFigures, MapStage, ScreenPoint, Spot, StageParts } from './MapStage';
 import { RaiderSprite } from './RaiderSprite';
 import { isOut, spotOf } from './spots';
 import { spreadApart } from './spreadApart';
@@ -26,6 +25,8 @@ const HERO_PICK_RADIUS = 36;
  * scene's main camera.
  */
 export class PhaserStage implements MapStage {
+  private readonly scene: Phaser.Scene;
+  private readonly state: FortressState;
   private readonly mapLayer: Phaser.GameObjects.Container;
   /** Parts of the map layer, from below: structures, raiders, heroes. */
   private readonly structLayer: Phaser.GameObjects.Container;
@@ -46,14 +47,9 @@ export class PhaserStage implements MapStage {
   /** How far each unit is drawn from its true place, so that none covers another. */
   private offsets = new Map<string, Point>();
 
-  constructor(
-    private readonly scene: Phaser.Scene,
-    private readonly state: FortressState,
-    terrain: readonly TerrainType[],
-    /** The camera of the HUD, which must not draw the map. */
-    uiCamera: Phaser.Cameras.Scene2D.Camera,
-    insets: MapInsets
-  ) {
+  constructor({ scene, state, terrain, uiCamera, insets }: StageParts) {
+    this.scene = scene;
+    this.state = state;
     const { cols, rows } = state;
     scene.cameras.main.setBackgroundColor(HEX.outland);
     this.mapLayer = scene.add.container(0, 0);

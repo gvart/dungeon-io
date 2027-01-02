@@ -6,22 +6,15 @@
 import Phaser from 'phaser';
 import { RAID_RULES } from '../data/enemies';
 import { FORTRESS_SKILLS } from '../data/fortressSkills';
+import { Battle } from './Battle';
 import { canDraw } from './canDraw';
-import { isHeroUp, placeOf, type Point } from './motion';
-import {
-  castSkill,
-  type Fighter,
-  raidersLeft,
-  type RaidEvent,
-  skillCooldownMs,
-  tickRaid,
-} from '../systems/raid';
+import { isHeroUp, placeOf } from './motion';
+import { castSkill, type Fighter, raidersLeft, skillCooldownMs, tickRaid } from '../systems/raid';
 import { commandMove } from '../systems/task';
 import { HudScene, type HudPort } from './HudScene';
-import { type Arrow, MapView } from './MapView';
-import type { NumberAt } from './numbers';
+import { MapView } from './MapView';
 import { createTestFight, type TestFight } from './testFight';
-import { type Member, Troupe } from './troupe';
+import type { Member, Troupe } from './troupe';
 
 /** The skill buttons at the lower edge with the gap above them, in CSS pixels. */
 const BUTTONS_HIGH = 84;
@@ -29,19 +22,12 @@ const STEP_MS = 100;
 /** How long the reason for a refused skill is shown. */
 const REFUSAL_MS = 2000;
 const MAX_STEPS = 5;
-const ARROW_MS = 450;
 const RESULTS = { won: 'Raid beaten!', lost: 'Fortress lost', withdrawn: 'They gave up' };
-
-interface FlyingArrow extends Arrow {
-  ageMs: number;
-}
 
 class StyleTest implements HudPort {
   private fight!: TestFight;
   private view!: MapView;
-  private troupe = new Troupe();
-  private arrows: FlyingArrow[] = [];
-  private landing: { events: RaidEvent[]; inMs: number }[] = [];
+  private battle!: Battle;
   private acc = 0;
   private selected: string | null = null;
   /** Why the last skill was refused, and for how much longer to say so. */
@@ -66,9 +52,7 @@ class StyleTest implements HudPort {
     this.view.setDusk(1);
     this.view.canvas.style.cssText += ';position:absolute;inset:0;z-index:0';
     this.host.prepend(this.view.canvas);
-    this.troupe = new Troupe();
-    this.arrows = [];
-    this.landing = [];
+    this.battle = new Battle(this.view, this.fight.state.cols, (n) => this.hud.showNumber(n));
     this.acc = 0;
     this.selected = null;
     this.refusal = { text: '', leftMs: 0 };
@@ -77,6 +61,10 @@ class StyleTest implements HudPort {
     const hold = this.hold();
     this.view.lookAt(hold.x, hold.z);
     this.troupe.observe(this.members());
+  }
+
+  private get troupe(): Troupe {
+    return this.battle.troupe;
   }
 
   private hold(): { x: number; z: number } {
@@ -94,11 +82,13 @@ class StyleTest implements HudPort {
       this.acc -= STEP_MS;
       const events = tickRaid(raid, state, terrain, STEP_MS);
       this.troupe.observe(this.members());
-      this.react(events);
+      if (events.some((e) => e.type === 'structureBroken')) this.view.syncStructures();
+      this.battle.react(events);
     }
-    this.age(dtMs);
+    this.battle.age(dtMs);
+    if (this.follow) this.followFight(dtMs);
     this.refusal.leftMs -= dtMs;
-    this.draw();
+    this.battle.draw(this.acc / STEP_MS, this.selected);
     const cooldowns: Record<string, number> = {};
     for (const id of Object.keys(FORTRESS_SKILLS)) cooldowns[id] = skillCooldownMs(raid, id);
     this.hud.show({
@@ -172,16 +162,8 @@ class StyleTest implements HudPort {
     }
     this.refusal = { text: '', leftMs: 0 };
     this.troupe.refresh(this.members());
-    if (skillId !== 'volley') {
-      this.react(events);
-      return;
-    }
-    // The rules count the hits at once; the eye sees them when the arrows land.
-    this.rainArrows(events);
-    this.landing.push({ events, inMs: ARROW_MS });
-    for (const event of events) {
-      if (event.type === 'raiderFell') this.troupe.fallIn(event.raiderId, ARROW_MS);
-    }
+    if (skillId === 'volley') this.battle.volley(events);
+    else this.battle.react(events);
   }
 
   leave(): void {
@@ -193,26 +175,6 @@ class StyleTest implements HudPort {
   }
 
   // --- From the rules to the eye ----------------------------------------------
-
-  private rainArrows(events: readonly RaidEvent[]): void {
-    for (const event of events) {
-      if (event.type !== 'raiderHit') continue;
-      const at = this.troupe.spot(event.raiderId);
-      if (!at) continue;
-      for (const [dx, dz, late] of [
-        [-0.2, 0.1, 0],
-        [0.18, -0.12, 90],
-        [0.02, 0.22, 170],
-      ]) {
-        this.arrows.push({
-          x: at.x + dx,
-          y: 9,
-          z: at.z + dz,
-          ageMs: -late,
-        });
-      }
-    }
-  }
 
   /** Everybody in the fight, as the rules have it now. */
   private members(): Member[] {
@@ -243,61 +205,6 @@ class StyleTest implements HudPort {
     ];
   }
 
-  private react(events: readonly RaidEvent[]): void {
-    // Blows that fall together become one number, or nine raiders bury a hero in sixes.
-    const sums = new Map<
-      string,
-      { damage: number; colour: 'paper' | 'goldLight' | 'theirsLight' }
-    >();
-    for (const event of events) {
-      if (event.type === 'structureBroken') {
-        this.view.syncStructures();
-      } else if (event.type === 'structureHit') {
-        const { cols } = this.fight.state;
-        const at = { x: (event.cell % cols) + 0.5, z: Math.floor(event.cell / cols) + 0.5 };
-        this.number(at, { key: `cell ${event.cell}`, amount: event.damage, colour: 'mist' });
-      } else if (event.type === 'heroHit' || event.type === 'raiderHit') {
-        const ours = event.type === 'heroHit';
-        const id = ours ? event.heroId : event.raiderId;
-        const sum = sums.get(id) ?? { damage: 0, colour: ours ? 'theirsLight' : 'paper' };
-        sum.damage += event.damage;
-        if (event.type === 'raiderHit' && event.crit) sum.colour = 'goldLight';
-        sums.set(id, sum);
-      } else if (event.type === 'heroHealed') {
-        const at = this.troupe.spot(event.heroId);
-        const key = `heal ${event.heroId}`;
-        if (at) this.number(at, { key, amount: event.amount, before: '+', colour: 'heal' });
-      }
-    }
-    for (const [id, { damage, colour }] of sums) {
-      const at = this.troupe.spot(id);
-      if (!at) continue;
-      this.troupe.hit(id);
-      const after = colour === 'goldLight' ? '!' : undefined;
-      this.number(at, { key: id, amount: damage, after, colour });
-    }
-  }
-
-  private number(at: Point, what: Omit<NumberAt, 'x' | 'y'>): void {
-    // Clear of the health bar, which says more.
-    this.hud.showNumber({ ...what, ...this.view.screenAt(at.x, 2.15, at.z) });
-  }
-
-  private age(dtMs: number): void {
-    this.troupe.age(dtMs);
-    for (const l of this.landing) {
-      l.inMs -= dtMs;
-      if (l.inMs <= 0) this.react(l.events);
-    }
-    this.landing = this.landing.filter((l) => l.inMs > 0);
-    for (const a of this.arrows) {
-      a.ageMs += dtMs;
-      a.y = Math.max(0, 9 * (1 - Math.max(0, a.ageMs) / ARROW_MS));
-    }
-    this.arrows = this.arrows.filter((a) => a.ageMs < ARROW_MS + 350);
-    if (this.follow) this.followFight(dtMs);
-  }
-
   /** Glide to a point between the stronghold and the raiders nearest to it. */
   private followFight(dtMs: number): void {
     const hold = this.hold();
@@ -313,11 +220,6 @@ class StyleTest implements HudPort {
       ? { x: (hold.x + sum.x / near.length) / 2, z: (hold.z + sum.z / near.length) / 2 }
       : hold;
     this.view.glideTo(goal.x, goal.z, 1 - Math.exp(-dtMs / 700));
-  }
-
-  private draw(): void {
-    const { heroes, raiders } = this.troupe.pawns(this.acc / STEP_MS, this.selected);
-    this.view.render(heroes, raiders, this.arrows);
   }
 
   /** For measuring from outside the page. */

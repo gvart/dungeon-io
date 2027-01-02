@@ -1,3 +1,4 @@
+import { hasWebGL2 } from './hasWebGL2';
 import { PALETTE } from './palette';
 
 /**
@@ -5,12 +6,7 @@ import { PALETTE } from './palette';
  * page says so and leads back to the game, which runs without it.
  */
 export function canDraw(host: HTMLElement): boolean {
-  const gl = document.createElement('canvas').getContext('webgl2');
-  if (gl) {
-    // Browsers allow few contexts at a time: give this one back at once.
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return true;
-  }
+  if (hasWebGL2()) return true;
   const text = document.createElement('p');
   text.textContent = 'This browser cannot show the new look: it has no WebGL 2.';
   const link = document.createElement('a');

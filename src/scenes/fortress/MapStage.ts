@@ -1,6 +1,10 @@
 import type { FortressSkillEffect } from '../../data/fortressSkills';
+import type Phaser from 'phaser';
+import type { FortressState } from '../../systems/grid';
 import type { Hero } from '../../systems/hero';
 import type { RaidEvent, RaidState } from '../../systems/raid';
+import type { TerrainType } from '../../systems/terrain';
+import type { MapInsets } from './MapCamera';
 
 /** A point on the canvas, in design pixels. */
 export interface ScreenPoint {
@@ -65,3 +69,18 @@ export interface MapStage {
   /** The hero a touch at this point means, or null. */
   heroAt(x: number, y: number): string | null;
 }
+
+/** What a stage is made of. */
+export interface StageParts {
+  scene: Phaser.Scene;
+  state: FortressState;
+  terrain: readonly TerrainType[];
+  /** The camera of the HUD, which must not draw the map. */
+  uiCamera: Phaser.Cameras.Scene2D.Camera;
+  /** What the HUD always covers, in design pixels. */
+  insets: MapInsets;
+}
+
+/** Where the registry of the game keeps another way to make a stage than the usual one. */
+export const MAKE_STAGE = 'makeStage';
+export type MakeStage = (parts: StageParts) => MapStage;
