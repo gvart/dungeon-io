@@ -23,6 +23,8 @@ import type { NumberAt } from './numbers';
 import { createTestFight, type TestFight } from './testFight';
 import { type Member, Troupe } from './troupe';
 
+/** The skill buttons at the lower edge with the gap above them, in CSS pixels. */
+const BUTTONS_HIGH = 84;
 const STEP_MS = 100;
 /** How long the reason for a refused skill is shown. */
 const REFUSAL_MS = 2000;
@@ -71,7 +73,7 @@ class StyleTest implements HudPort {
     this.selected = null;
     this.refusal = { text: '', leftMs: 0 };
     this.follow = true;
-    this.view.resize(this.size.w, this.size.h);
+    this.fit();
     const hold = this.hold();
     this.view.lookAt(hold.x, hold.z);
     this.troupe.observe(this.members());
@@ -149,7 +151,12 @@ class StyleTest implements HudPort {
 
   resize(width: number, height: number): void {
     this.size = { w: width, h: height };
-    this.view.resize(width, height);
+    this.fit();
+  }
+
+  private fit(): void {
+    this.view.resize(this.size.w, this.size.h);
+    this.view.leaveRoom(0, BUTTONS_HIGH);
   }
 
   cast(skillId: string): void {

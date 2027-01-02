@@ -27,6 +27,7 @@ import {
 import { type FortressState, getCell, isCleared } from '../systems/grid';
 import { terrainAt, type TerrainType } from '../systems/terrain';
 import { type BorderCell, borderCells } from './border';
+import { keepInside, LENS, reachOf, TILT } from './camera';
 import { type Buildable, damaged, damageStep, site, SITE_STEPS } from './carve';
 import { MARK_NAMES, type MarkName, paintMark } from './marks';
 import { type Box, buildModel, type ModelArrays, MODELS, type Skin } from './models';
@@ -86,19 +87,17 @@ export interface Arrow {
   z: number;
 }
 
-const TILT = (47 * Math.PI) / 180;
-const LENS = 28;
 /** Dots per CSS pixel: 1 gives hard pixels on every phone, and little to fill. */
 const DOTS = 1;
 const OUTLINE = 0.042;
 /** Pawns are drawn larger than life, so that a thumb finds them. */
 const PAWN_SIZE = 1.2;
 const STRONGHOLD_SIZE = 1.25;
-/** How far the view may look past the upper end of the map, in cells. */
-const PAST_TOP = 4;
 const WATER_DEPTH = 0.2;
 const MIN_WIDE = 6;
 const MAX_WIDE = 11;
+/** At most this share of the screen's height counts as covered, above and below. */
+const MOST_COVERED = 0.6;
 
 const skinId = (skin: Skin): number =>
   skin.startsWith('#')
@@ -413,6 +412,8 @@ export class MapView {
   /** Point on the ground in the middle of the screen, and how many cells fit across. */
   private readonly target = new Vector3();
   private wide = 8;
+  /** Shares of the screen's height that bars and panels cover. */
+  private readonly covered = { top: 0, bottom: 0 };
   private width = 1;
   private height = 1;
 
@@ -911,17 +912,10 @@ export class MapView {
   }
 
   private placeCamera(): void {
-    const { cols, rows } = this.state;
-    const halfWide = Math.min(this.wide, cols) / 2;
-    const clamp = (v: number, lo: number, hi: number): number =>
-      lo > hi ? (lo + hi) / 2 : Math.min(hi, Math.max(lo, v));
-    this.target.x = clamp(this.target.x, halfWide - 0.5, cols - halfWide + 0.5);
-    const half = Math.tan((LENS * Math.PI) / 360);
-    const reach = this.wide / 2 / (half * this.camera.aspect);
-    // How much ground lies above the middle of the screen, along the map.
-    const above =
-      reach * (Math.sin(TILT) / Math.tan(TILT - (LENS * Math.PI) / 360) - Math.cos(TILT));
-    this.target.z = clamp(this.target.z, Math.min(above - PAST_TOP, rows - 6), rows - 5);
+    const view = { wide: this.wide, aspect: this.camera.aspect, ...this.covered };
+    const { x, z } = keepInside(this.target, view, this.state.cols, this.state.rows);
+    this.target.set(x, 0, z);
+    const reach = reachOf(view);
     this.camera.position.set(
       this.target.x,
       Math.sin(TILT) * reach,
@@ -967,6 +961,20 @@ export class MapView {
     if (!before || !after) return;
     this.target.x += before.x - after.x;
     this.target.z += before.z - after.z;
+    this.placeCamera();
+  }
+
+  /**
+   * Go a share of the way toward leaving room for what covers the screen at the top
+   * and at the bottom (CSS pixels), such as an open panel; call it every frame. The
+   * view itself only moves if it would otherwise show too much beyond the map.
+   */
+  leaveRoom(top: number, bottom: number, share = 1): void {
+    const { covered, height } = this;
+    // Before the page knows its size, the screen is a single dot high.
+    const part = (px: number): number => Math.min(MOST_COVERED, px / height);
+    covered.top += (part(top) - covered.top) * share;
+    covered.bottom += (part(bottom) - covered.bottom) * share;
     this.placeCamera();
   }
 
