@@ -481,3 +481,177 @@ describe('determinism and balance', () => {
     }
   });
 });
+
+describe('a guard beside a tower', () => {
+  const POST = { col: HOLD.col - 1, row: HOLD.row - 1 };
+  /** A tower next to the stronghold, one raider, and a guard on the post between. */
+  function towerField(tower: { build?: number } = {}) {
+    const { state, terrain } = field();
+    state.cells[indexOf(state, HOLD.col, HOLD.row - 1)] = { structureId: 'tower', ...tower };
+    const guard = hero('a', POST.col, POST.row);
+    commandGuard(state, terrain, guard, POST.col, POST.row);
+    const raid = startRaid(state, terrain, [guard], 1, band(1))!;
+    const [raider] = raid.raiders;
+    raider.hp = 1e6;
+    return { state, terrain, guard, raid, raider };
+  }
+
+  it('shoots a raider 5 cells away, but not 6', () => {
+    for (const [apart, shots] of [
+      [5, 1],
+      [6, 0],
+    ]) {
+      const { state, terrain, raid, raider } = towerField();
+      Object.assign(raider, { col: POST.col, row: POST.row - apart });
+      const events = tickRaid(raid, state, terrain, TICK);
+      expect(events.filter((e) => e.type === 'arrowShot')).toHaveLength(shots);
+      expect(events.filter((e) => e.type === 'raiderHit')).toHaveLength(shots);
+    }
+  });
+
+  it('does the full attack, and stays at the post', () => {
+    const { state, terrain, guard, raid, raider } = towerField();
+    raid.fighters[0].critPct = 0;
+    Object.assign(raider, { col: POST.col, row: POST.row - 4 });
+    const hit = tickRaid(raid, state, terrain, TICK).find((e) => e.type === 'raiderHit');
+    expect(hit).toMatchObject({ damage: raid.fighters[0].attack });
+    run(raid, state, terrain, 1500);
+    expect([guard.col, guard.row]).toEqual([POST.col, POST.row]);
+  });
+
+  it('shoots the nearest', () => {
+    const { state, terrain, raid, raider } = towerField();
+    const near = { ...raider, id: 'near', col: POST.col, row: POST.row - 3 };
+    raid.raiders.push(near);
+    Object.assign(raider, { col: POST.col, row: POST.row - 5 });
+    const shot = tickRaid(raid, state, terrain, TICK).find((e) => e.type === 'arrowShot');
+    expect(shot).toMatchObject({ raiderId: 'near' });
+  });
+
+  it('does not shoot from a tower still being built', () => {
+    const { state, terrain, raid, raider } = towerField({ build: 0.5 });
+    Object.assign(raider, { col: POST.col, row: POST.row - 4 });
+    expect(tickRaid(raid, state, terrain, TICK)).toEqual([]);
+  });
+
+  it('walks to a post beside a tower before shooting from it', () => {
+    const { state, terrain, guard, raid, raider } = towerField();
+    Object.assign(guard, { col: POST.col - 3, row: POST.row });
+    guard.task = { kind: 'guard', targetCol: POST.col, targetRow: POST.row };
+    Object.assign(raider, { col: POST.col, row: POST.row - 8 });
+    const events = run(raid, state, terrain, 6000);
+    expect([guard.col, guard.row]).toEqual([POST.col, POST.row]);
+    expect(events.some((e) => e.type === 'arrowShot')).toBe(true);
+  });
+});
+
+it('leaves the damage of a raid on the structure', () => {
+  const { state, terrain } = lane();
+  const wall = indexOf(state, 0, 5);
+  state.cells[wall] = { structureId: 'wall' };
+  const raid = startRaid(state, terrain, [], 1, band(1))!;
+  for (let t = 0; t < 60_000 && !state.cells[wall]?.damage; t += TICK) {
+    tickRaid(raid, state, terrain, TICK);
+  }
+  expect(state.cells[wall]).toEqual({ structureId: 'wall', damage: 6 });
+});
+
+describe('striking over a wall', () => {
+  const AT = { col: HOLD.col - 1, row: HOLD.row };
+  /** A hero beside the stronghold, one raider, and structures around them. */
+  function wallField(raiderAt: { col: number; row: number }, walls: readonly object[] = []) {
+    const { state, terrain } = field();
+    for (const { col, row, ...cell } of walls as { col: number; row: number }[]) {
+      state.cells[indexOf(state, col, row)] = { structureId: 'wall', ...cell };
+    }
+    const own = hero('a', AT.col, AT.row);
+    const raid = startRaid(state, terrain, [own], 1, band(1))!;
+    const [raider] = raid.raiders;
+    Object.assign(raider, raiderAt, { hp: 1e6 });
+    return { state, terrain, own, raid, raider };
+  }
+  const struck = (events: RaidEvent[]) => events.filter((e) => e.type === 'struckOver').length;
+
+  it.each([
+    ['straight', { col: AT.col, row: AT.row - 2 }, { col: AT.col, row: AT.row - 1 }],
+    ['diagonal', { col: AT.col - 2, row: AT.row - 2 }, { col: AT.col - 1, row: AT.row - 1 }],
+    ['sideways', { col: AT.col - 1, row: AT.row - 2 }, { col: AT.col, row: AT.row - 1 }],
+  ])('hits a raider two cells away with the full attack: %s', (_, raiderAt, wall) => {
+    for (const structureId of ['wall', 'gate']) {
+      const { state, terrain, raid } = wallField(raiderAt, [{ ...wall, structureId }]);
+      raid.fighters[0].critPct = 0;
+      const events = tickRaid(raid, state, terrain, TICK);
+      expect(struck(events)).toBe(1);
+      const hit = events.find((e) => e.type === 'raiderHit');
+      expect(hit).toMatchObject({ damage: raid.fighters[0].attack });
+      expect(events.some((e) => e.type === 'heroHit')).toBe(false);
+    }
+  });
+
+  it('needs a finished wall between the two, and no more than two cells', () => {
+    const two = { col: AT.col, row: AT.row - 2 };
+    const wall = { col: AT.col, row: AT.row - 1 };
+    for (const [raiderAt, walls] of [
+      [two, []],
+      [two, [{ ...wall, build: 0.5 }]],
+      [two, [{ ...wall, structureId: 'keep' }]],
+      [two, [{ col: AT.col, row: AT.row + 1 }]],
+      // Beside the open cell between them: the two stand on the same side.
+      [two, [{ col: AT.col - 1, row: AT.row - 1 }]],
+      [two, [{ col: AT.col + 1, row: AT.row - 1 }]],
+      [{ col: AT.col - 2, row: AT.row }, [{ col: AT.col - 1, row: AT.row - 1 }]],
+      [{ col: AT.col - 2, row: AT.row }, [{ col: AT.col - 1, row: AT.row + 1 }]],
+      [{ col: AT.col - 2, row: AT.row - 2 }, [{ col: AT.col, row: AT.row - 1 }]],
+      [{ col: AT.col, row: AT.row - 3 }, [wall]],
+    ] as const) {
+      const { state, terrain, raid } = wallField(raiderAt, walls);
+      expect(struck(tickRaid(raid, state, terrain, TICK))).toBe(0);
+    }
+  });
+
+  it('hits a raider beside the hero first', () => {
+    const wall = { col: AT.col, row: AT.row - 1 };
+    const { state, terrain, raid, raider } = wallField({ col: AT.col, row: AT.row - 2 }, [wall]);
+    raid.raiders.push({ ...raider, id: 'near', col: AT.col - 1, row: AT.row });
+    const events = tickRaid(raid, state, terrain, TICK);
+    expect(struck(events)).toBe(0);
+    expect(events.find((e) => e.type === 'raiderHit')).toMatchObject({ raiderId: 'near' });
+  });
+
+  it('is left to the arrows by a guard at a tower', () => {
+    const wall = { col: AT.col, row: AT.row - 1 };
+    const tower = { col: AT.col, row: AT.row + 1, structureId: 'tower' };
+    const at = { col: AT.col, row: AT.row - 2 };
+    const { state, terrain, own, raid } = wallField(at, [wall, tower]);
+    commandGuard(state, terrain, own, AT.col, AT.row);
+    const events = tickRaid(raid, state, terrain, TICK);
+    expect(struck(events)).toBe(0);
+    expect(events.filter((e) => e.type === 'arrowShot')).toHaveLength(1);
+  });
+
+  it('is chosen over a long way around an open wall', () => {
+    const wall = [3, 4, 5, 6, 7, 8, 9, 10, 11].map((col) => ({ col, row: AT.row - 2 }));
+    const { state, terrain, own, raid } = wallField({ col: AT.col, row: AT.row - 3 }, wall);
+    const events = run(raid, state, terrain, 3000);
+    expect(struck(events)).toBeGreaterThan(0);
+    expect([own.col, own.row]).toEqual([AT.col, AT.row - 1]);
+    expect(raid.fighters[0].hp).toBe(raid.fighters[0].maxHp);
+  });
+
+  it('brings heroes in a closed ring to the wall the raider is at, unhurt', () => {
+    const ring = [-2, -1, 0, 1, 2]
+      .flatMap((dr) => [-2, -1, 0, 1, 2].map((dc) => ({ dc, dr })))
+      .filter(({ dc, dr }) => Math.max(Math.abs(dc), Math.abs(dr)) === 2)
+      .map(({ dc, dr }) => ({ col: HOLD.col + dc, row: HOLD.row + dr }));
+    // The hero waits on one side of the stronghold, the raider comes to the other.
+    const { state, terrain, own, raid, raider } = wallField(
+      { col: HOLD.col + 3, row: HOLD.row },
+      ring
+    );
+    const events = run(raid, state, terrain, 5000);
+    expect(struck(events)).toBeGreaterThan(1);
+    expect(raid.fighters[0].hp).toBe(raid.fighters[0].maxHp);
+    expect(Math.abs(own.col - raider.col)).toBe(2);
+    expect(own.task.kind).toBe('idle');
+  });
+});

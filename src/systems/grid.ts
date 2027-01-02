@@ -36,9 +36,10 @@ export const GRID_ROWS = MAP_ROWS;
  * A grid cell: either empty (`null`) or holding one structure. A freshly placed
  * structure is a *construction site* with `build` in `[0, 1)`; once it reaches 1
  * the field is dropped and the cell is a plain `{ structureId }` (so completed
- * structures serialize compactly and match older saves).
+ * structures serialize compactly and match older saves). `damage` is what raiders
+ * have done to it, in hit points; absent when it is whole.
  */
-export type FortressCell = { structureId: string; build?: number } | null;
+export type FortressCell = { structureId: string; build?: number; damage?: number } | null;
 
 export interface FortressState {
   cols: number;
@@ -179,9 +180,55 @@ export function advanceBuild(
   return next;
 }
 
+/** What a structure withstands; a building site only its finished share. */
+export function structureHp(cell: FortressCell): number {
+  if (cell === null) return 0;
+  return (getStructure(cell.structureId)?.hp ?? Infinity) * structureBuildProgress(cell);
+}
+
+/** How much of its health a structure has left, in `[0, 1]`. */
+export function structureHealth(cell: FortressCell): number {
+  if (!cell?.damage) return 1;
+  return Math.max(0, 1 - cell.damage / structureHp(cell));
+}
+
+/** Hit the structure on a flat cell index. Returns whether that broke it. */
+export function damageStructure(state: FortressState, index: number, damage: number): boolean {
+  const cell = state.cells[index];
+  if (!cell) return false;
+  const total = (cell.damage ?? 0) + damage;
+  if (total >= structureHp(cell)) {
+    state.cells[index] = null;
+    return true;
+  }
+  cell.damage = total;
+  return false;
+}
+
+/** Whether the cell at (col,row) holds a structure that a hero can repair. */
+export function isDamaged(state: FortressState, col: number, row: number): boolean {
+  return !!getCell(state, col, row)?.damage;
+}
+
+/** Give a structure back `share` of its full health. Returns whether it is whole. */
+export function repairStructure(
+  state: FortressState,
+  col: number,
+  row: number,
+  share: number
+): boolean {
+  const cell = getCell(state, col, row);
+  if (!cell?.damage) return true;
+  const left = cell.damage - (getStructure(cell.structureId)?.hp ?? Infinity) * share;
+  if (left > 0) cell.damage = left;
+  else delete cell.damage;
+  return left <= 0;
+}
+
 /**
- * Remove a structure, refunding its cost. Non-removable structures (the
- * stronghold) are refused. Mutates and returns whether anything was removed.
+ * Remove a structure, refunding its cost, or of a damaged one the share of its
+ * health. Non-removable structures (the stronghold) are refused. Mutates and
+ * returns whether anything was removed.
  */
 export function removeStructure(state: FortressState, col: number, row: number): boolean {
   if (!inBounds(state, col, row)) return false;
@@ -190,7 +237,7 @@ export function removeStructure(state: FortressState, col: number, row: number):
   const def = getStructure(cell.structureId);
   if (def && def.removable === false) return false;
   state.cells[indexOf(state, col, row)] = null;
-  if (def) state.resources += def.cost;
+  if (def) state.resources += Math.floor(def.cost * structureHealth(cell));
   return true;
 }
 

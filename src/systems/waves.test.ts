@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { WAVES } from '../data/waves';
-import { createInitialFortress, indexOf } from './grid';
-import { createStarterRoster } from './hero';
+import { createInitialFortress, type FortressState, indexOf } from './grid';
+import { createStarterRoster, type Hero } from './hero';
 import { isWalkable } from './pathfind';
 import { castSkill, type RaidEvent } from './raid';
-import { generateTerrain } from './terrain';
+import { commandGuard } from './task';
+import { generateTerrain, type TerrainType } from './terrain';
 import {
   callNextWave,
   isBreak,
@@ -20,8 +21,16 @@ import {
 const TICK = 100;
 const SEEDS = Array.from({ length: 20 }, (_, seed) => seed);
 
+/** Changes the fortress or the orders before a run begins. */
+type Setup = (game: {
+  state: FortressState;
+  terrain: TerrainType[];
+  heroes: Hero[];
+  hold: { col: number; row: number };
+}) => void;
+
 /** A run of the starter team, placed as the game places it. */
-function starterRun(seed: number) {
+function starterRun(seed: number, setup: Setup = () => undefined) {
   const state = createInitialFortress(seed);
   const terrain = generateTerrain(seed, state.cols, state.rows);
   const fromCenter = (p: { col: number; row: number }): number =>
@@ -33,6 +42,7 @@ function starterRun(seed: number) {
   const heroes = createStarterRoster(seed);
   heroes.forEach((h, i) => Object.assign(h, near[i]));
   state.cells[indexOf(state, near[3].col, near[3].row)] = { structureId: 'stronghold' };
+  setup({ state, terrain, heroes, hold: near[3] });
   const run = startRun(state, terrain, heroes, seed)!;
   const tick = (): RaidEvent[] => tickRun(run, state, terrain, TICK);
   return { run, state, terrain, heroes, tick };
@@ -195,4 +205,90 @@ describe('balance over 20 starter teams without building', () => {
     expect(Math.max(...without, ...withSkills)).toBeLessThanOrEqual(12);
     expect(mean(withSkills) - mean(without)).toBeGreaterThanOrEqual(1);
   }, 60_000);
+});
+
+it('beats at least a wave more with a tower beside the guard', () => {
+  const beaten = (tower: boolean): number => {
+    const waves = SEEDS.map((seed) => {
+      const game = starterRun(seed, ({ state, terrain, heroes, hold }) => {
+        const free = (col: number, row: number) => isWalkable(state, terrain, col, row);
+        const around = [-1, 0, 1].flatMap((dr) => [-1, 0, 1].map((dc) => [dc, dr]));
+        const [dc, dr] = around.find(([c, r]) => !(c && r) && free(hold.col + c, hold.row + r))!;
+        const [col, row] = [hold.col + dc, hold.row + dr];
+        if (tower) state.cells[indexOf(state, col, row)] = { structureId: 'tower' };
+        const post = around.find(([c, r]) => (c || r) && free(col + c, row + r))!;
+        commandGuard(state, terrain, heroes[0], col + post[0], row + post[1]);
+      });
+      play(game);
+      return game.run.beaten;
+    });
+    return waves.reduce((a, b) => a + b) / waves.length;
+  };
+  expect(beaten(true)).toBeGreaterThanOrEqual(beaten(false) + 1);
+}, 60_000);
+
+describe('walls two cells from the stronghold', () => {
+  /**
+   * Mean waves beaten with `count` walls on the raiders' side, mended in every break.
+   * With `calledIn`, heroes stand beside the stronghold whenever walls are mended.
+   */
+  const beaten = (count: number, calledIn = false): number => {
+    const waves = SEEDS.map((seed) => {
+      const game = starterRun(seed);
+      const { run, state, terrain, heroes } = game;
+      const at = (cell: number) => ({
+        col: cell % state.cols,
+        row: Math.floor(cell / state.cols),
+      });
+      const apart = (a: number, b: number): number =>
+        Math.abs(at(a).col - at(b).col) + Math.abs(at(a).row - at(b).row);
+      const { distance, starts } = run.raid;
+      const hold = at(distance.indexOf(0));
+      const ring = distance
+        .map((_, cell) => cell)
+        .filter((cell) => {
+          const { col, row } = at(cell);
+          const out = Math.max(Math.abs(col - hold.col), Math.abs(row - hold.row));
+          return out === 2 && isWalkable(state, terrain, col, row);
+        });
+      // Where the raiders' way, which leads from cell to cell nearer, meets the ring.
+      let entry = starts[0];
+      while (!ring.includes(entry)) {
+        const here = entry;
+        entry = distance.findIndex((d, c) => d === distance[here] - 1 && apart(c, here) === 1);
+      }
+      const spots = ring.sort((a, b) => apart(a, entry) - apart(b, entry)).slice(0, count);
+      const inner = distance
+        .map((_, cell) => at(cell))
+        .filter(({ col, row }) => {
+          const out = Math.max(Math.abs(col - hold.col), Math.abs(row - hold.row));
+          return out === 1 && isWalkable(state, terrain, col, row);
+        });
+      const mend = (): void => {
+        if (calledIn && inner.length > 0) {
+          heroes.forEach((h, i) => Object.assign(h, inner[i % inner.length]));
+        }
+        for (const cell of spots) {
+          if (heroes.some((h) => indexOf(state, h.col, h.row) === cell)) continue;
+          state.cells[cell] = { structureId: 'wall' };
+        }
+      };
+      while (!run.over) {
+        mend();
+        play(game, false, isBreak);
+        for (let wave = run.wave; !run.over && run.wave === wave; ) game.tick();
+      }
+      return run.beaten;
+    });
+    return waves.reduce((a, b) => a + b) / waves.length;
+  };
+
+  it('bring at least a wave more with five, or with a ring around the heroes', () => {
+    const without = beaten(0);
+    expect(beaten(5)).toBeGreaterThanOrEqual(without + 1);
+    expect(beaten(24, true)).toBeGreaterThanOrEqual(without + 1);
+    // Heroes left outside a closed ring are locked out: it helps nothing then, but
+    // costs no more than chance does over so few seeds (60 seeds: 4.3 with and without).
+    expect(beaten(24)).toBeGreaterThanOrEqual(without - 0.5);
+  }, 120_000);
 });
