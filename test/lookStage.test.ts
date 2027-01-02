@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import './phaserHeadless';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Arrow, Mark, Pawn } from '../src/look/MapView';
 import { LookStage } from '../src/look/LookStage';

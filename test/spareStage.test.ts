@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import './phaserHeadless';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { type FragileStage, PATIENCE_MS, SpareStage } from '../src/look/SpareStage';
 import type { MapFigures, MapStage, StageParts } from '../src/scenes/fortress/MapStage';
