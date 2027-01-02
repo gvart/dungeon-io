@@ -36,6 +36,7 @@ import {
   waveToughness,
 } from '../../systems/waves';
 import { clearRun, loadRun, saveRun } from '../../systems/runSave';
+import { loadMeta, payForRun, type Ranks } from '../../systems/meta';
 import { heroPlaces } from '../../systems/housing';
 import { randomSeed } from '../../systems/rng';
 import type { TerrainType } from '../../systems/terrain';
@@ -97,6 +98,8 @@ export interface RunResult {
   isBest: boolean;
   /** The player ended it; the fortress did not fall. */
   gaveUp: boolean;
+  /** Crowns earned with it, already paid. */
+  crowns: number;
 }
 
 /** What a raid is played on, and the scene's own parts that it uses. */
@@ -166,6 +169,8 @@ export class FortressRaid {
   /** The camera follows the fight until the player moves the map. */
   private following = false;
   private acc = 0;
+  /** The upgrades bought so far; none can be bought while this scene is open. */
+  private readonly bought = loadMeta().ranks;
   /** Whether a run could begin, as of the last look at the HUD outside of one. */
   private ready = false;
 
@@ -297,6 +302,11 @@ export class FortressRaid {
     return this.run?.worn.get(hero.id);
   }
 
+  /** The upgrades that count now: a run keeps those it began with. */
+  ranks(): Ranks {
+    return this.run?.ranks ?? this.bought;
+  }
+
   private fighterOf(hero: Hero): Fighter | undefined {
     return this.run?.raid.fighters.find((f) => f.hero === hero);
   }
@@ -304,7 +314,7 @@ export class FortressRaid {
   begin(): void {
     if (this.run) return;
     const { state, terrain, heroes } = this.stage;
-    const run = startRun(state, terrain, heroes, randomSeed());
+    const run = startRun(state, terrain, heroes, randomSeed(), this.bought);
     if (!run) return;
     this.run = run;
     this.bestBefore = loadBestRun();
@@ -450,12 +460,13 @@ export class FortressRaid {
       return { title: 'Second wind', sub: `${hero.name} comes back, half healed` };
     }
     const { gearId, rarity } = card;
-    const change = findChange(hero, run.worn.get(hero.id), gearId, rarity);
+    const change = findChange(hero, run.worn.get(hero.id), gearId, rarity, run.ranks);
     return { title: findName(card), sub: `${hero.name}: ${changeText(change)}`, rarity };
   }
 
   private finish(run: RunState, gaveUp = false): void {
-    clearRun();
+    clearRun(); // first, so that no reload can bring back a run that was paid
+    const crowns = payForRun(run.beaten);
     this.loot.hide();
     const score = this.score(run);
     // After a reload the record may be this very run's, so an equal one counts too.
@@ -468,7 +479,7 @@ export class FortressRaid {
       this.host.updateHud();
     }
     const best = isBest ? score : (this.bestBefore ?? score);
-    this.host.onRunOver({ run: score, best, isBest, gaveUp });
+    this.host.onRunOver({ run: score, best, isBest, gaveUp, crowns });
   }
 
   private score(run: RunState): RunScore {

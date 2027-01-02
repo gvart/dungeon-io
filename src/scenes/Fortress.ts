@@ -455,7 +455,7 @@ export class FortressScene extends BaseScene {
       hasHeroPlace(this.state, heroes) ? null : noPlaceReason(this.state)
     );
     if (pending && !this.arrivalPrompt.isOpen()) {
-      this.arrivalPrompt.show(pending.hero);
+      this.arrivalPrompt.show(pending.hero, this.raid.ranks());
     } else if (!pending && this.arrivalPrompt.isOpen()) {
       this.arrivalPrompt.hide();
     }
@@ -480,6 +480,7 @@ export class FortressScene extends BaseScene {
     this.heroPanel.setDuty({
       noOrders: this.raid.noOrdersReason(hero),
       worn: this.raid.wornBy(hero),
+      ranks: this.raid.ranks(),
       canWork: !this.raid.isFighting(),
       staysBecause: this.raid.isActive() ? 'not in a run' : last,
     });

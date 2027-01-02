@@ -5,6 +5,7 @@ import { advanceBuild, createInitialFortress, type FortressState, placeStructure
 import { createStarterRoster, type Hero } from './hero';
 import { deserializeHeroes, serializeHeroes } from './heroSave';
 import { isStanding } from './morale';
+import { NO_RANKS } from './meta';
 import { isWalkable } from './pathfind';
 import { castSkill } from './raid';
 import { createRecruitState } from './recruit';
@@ -34,7 +35,7 @@ interface Game {
 }
 
 /** A starter team with a guard at his post, and a few walls that can break. */
-function newGame(seed: number): Game {
+function newGame(seed: number, ranks = NO_RANKS): Game {
   const state = createInitialFortress(seed);
   const terrain = generateTerrain(seed, state.cols, state.rows);
   const off = (c: number) =>
@@ -51,7 +52,7 @@ function newGame(seed: number): Game {
   for (const c of [near[12], near[15], near[18]]) state.cells[c] = { structureId: 'wall' };
   const post = at(near[6]);
   commandGuard(state, terrain, heroes[0], post.col, post.row);
-  return { state, terrain, heroes, run: startRun(state, terrain, heroes, seed)! };
+  return { state, terrain, heroes, run: startRun(state, terrain, heroes, seed, ranks)! };
 }
 
 /** Take one of the cards, if there are any: another one in each wave. */
@@ -108,10 +109,11 @@ afterEach(() => vi.unstubAllGlobals());
 describe('a run taken up again after a reload', () => {
   it('ends exactly like one never interrupted, reloaded in every break', () => {
     for (let seed = 1; seed <= 8; seed++) {
-      const whole = newGame(seed);
+      const ranks = { hardy: seed % 4, sharp: seed % 3 };
+      const whole = newGame(seed, ranks);
       playTo(whole, () => false);
 
-      let game = newGame(seed);
+      let game = newGame(seed, ranks);
       let reloads = 0;
       while (!game.run.over) {
         playTo(game, isBreak);
@@ -132,6 +134,20 @@ describe('a run taken up again after a reload', () => {
       expect(ending(game)).toEqual(ending(whole));
     }
   }, 60_000);
+
+  it('keeps the upgrades it began with, and has none if its save tells of none', () => {
+    const game = newGame(1, { hardy: 2, sharp: 1 });
+    playTo(game, isBreak);
+    saveRun(game.run);
+    expect(reload(game).run.ranks).toEqual({ hardy: 2, sharp: 1 });
+
+    const saved = JSON.parse(localStorage.getItem(RUN_SAVE_KEY)!);
+    const keep = (data: object) => localStorage.setItem(RUN_SAVE_KEY, JSON.stringify(data));
+    keep({ ...saved, ranks: undefined });
+    expect(reload(game).run.ranks).toEqual(NO_RANKS);
+    keep({ ...saved, ranks: { hardy: 99, sharp: 0 } });
+    expect(loadRun()).toBeNull();
+  });
 
   it('starts the next wave from what was built and ordered late in the break', () => {
     for (let seed = 1; seed <= 8; seed++) {

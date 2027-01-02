@@ -13,6 +13,7 @@ import { MORALE } from '../data/morale';
 import type { FortressState } from './grid';
 import type { Hero } from './hero';
 import { drawCards, type LootCard, takeCard } from './loot';
+import { NO_RANKS, type Ranks } from './meta';
 import { addMorale, isStanding } from './morale';
 import { type RaidEvent, type RaidState, settleHeroes, startRaid, tickRaid } from './raid';
 import { mulberry32 } from './rng';
@@ -40,6 +41,8 @@ export interface RunState {
   cards: LootCard[] | null;
   /** What the heroes have from cards, for this run only. */
   worn: WornInRun;
+  /** The upgrades it began with; those bought later count from the next run on. */
+  ranks: Ranks;
   over: boolean;
 }
 
@@ -109,9 +112,12 @@ export function startRun(
   state: FortressState,
   terrain: readonly TerrainType[],
   heroes: readonly Hero[],
-  seed: number
+  seed: number,
+  ranks: Ranks = NO_RANKS
 ): RunState | null {
-  const raid = startRaid(state, terrain, heroes, waveSeed(seed, 1), waveGroups(seed, 1));
+  const worn: WornInRun = new Map();
+  const groups = waveGroups(seed, 1);
+  const raid = startRaid(state, terrain, heroes, waveSeed(seed, 1), groups, worn, ranks);
   return (
     raid && {
       seed,
@@ -123,7 +129,8 @@ export function startRun(
       clockMs: 0,
       resumed: false,
       cards: null,
-      worn: new Map(),
+      worn,
+      ranks,
       over: false,
     }
   );
@@ -144,7 +151,9 @@ export function resumeRun(
   const worn: WornInRun = new Map(
     saved.fighters.flatMap(({ id, worn: own }) => (own ? [[id, own] as const] : []))
   );
-  const raid = startRaid(state, terrain, heroes, waveSeed(saved.seed, saved.wave), [], worn);
+  const ranks = saved.ranks ?? NO_RANKS;
+  const seed = waveSeed(saved.seed, saved.wave);
+  const raid = startRaid(state, terrain, heroes, seed, [], worn, ranks);
   if (!raid) return null;
   raid.outcome = 'withdrawn'; // a wave without raiders, and over
   for (const f of raid.fighters) {
@@ -165,6 +174,7 @@ export function resumeRun(
     // Drawn again from the same seed and team, they are the same cards.
     cards: saved.choosing ? drawCards(saved.seed, saved.wave, raid.fighters, worn) : null,
     worn,
+    ranks,
     over: false,
   };
 }
@@ -230,7 +240,7 @@ export function earlyBonus(run: RunState): number {
 export function chooseCard(run: RunState, state: FortressState, index: number): boolean {
   const card = run.cards?.[index];
   if (!card || run.over) return false;
-  takeCard(card, run.raid.fighters, run.worn, state);
+  takeCard(card, run.raid.fighters, run.worn, state, run.ranks);
   run.cards = null;
   return true;
 }
@@ -270,7 +280,8 @@ function enterNextWave(run: RunState, state: FortressState, terrain: readonly Te
     heroes,
     waveSeed(run.seed, wave),
     waveGroups(run.seed, wave),
-    run.worn
+    run.worn,
+    run.ranks
   );
   run.breakLeftMs = 0;
   if (!raid) {

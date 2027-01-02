@@ -24,6 +24,7 @@ import {
 } from '../data/attributes';
 import { GEAR, GEAR_SLOTS, type GearSlot, getGear } from '../data/gear';
 import { getSkill, MAX_SKILL_SLOTS, SKILL_IDS } from '../data/skills';
+import { NO_RANKS, rankFactor, type Ranks } from './meta';
 import { mulberry32 } from './rng';
 import type { TaskState } from './task';
 import { findMods, findName, supperFactor, type Worn } from './worn';
@@ -124,11 +125,18 @@ export function gearNames(hero: Hero, worn?: Worn): string[] {
   });
 }
 
-/** Derived stats for a hero: attributes + level + gear/skills, scaled by stars. */
-export function heroStats(hero: Hero, worn?: Worn): DerivedStats {
+/**
+ * Derived stats for a hero: attributes + level + gear/skills, scaled by stars and by
+ * the ranks bought with crowns, which count for everybody.
+ */
+export function heroStats(hero: Hero, worn?: Worn, ranks: Ranks = NO_RANKS): DerivedStats {
   const base = deriveStats(hero.attributes, hero.level, gearAndSkillBonus(hero, worn));
   const starMul = 1 + STAR_POWER_PER_STAR * hero.stars;
-  return { ...base, hp: base.hp * starMul * supperFactor(worn), attack: base.attack * starMul };
+  return {
+    ...base,
+    hp: base.hp * starMul * supperFactor(worn) * rankFactor(ranks.hardy),
+    attack: base.attack * starMul * rankFactor(ranks.sharp),
+  };
 }
 
 /** Extra resources per gather unit from slotted skills (e.g. Scavenger). */

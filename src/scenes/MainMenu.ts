@@ -1,4 +1,5 @@
 import { GAME_HEIGHT, GAME_WIDTH } from '../dimensions';
+import { loadMeta } from '../systems/meta';
 import { COLORS, FONT, FONT_FAMILY } from '../ui/theme';
 import { makeButton } from '../ui/Button';
 import { makeMuteButton } from '../ui/muteButton';
@@ -25,6 +26,20 @@ export class MainMenuScene extends BaseScene {
       height: 96,
       onClick: () => this.goTo('Fortress'),
     });
+
+    const { crowns, ranks } = loadMeta();
+    // Nothing to spend and nothing bought: a new player needs no second way to go.
+    if (crowns > 0 || Object.values(ranks).some((rank) => rank > 0)) {
+      makeButton(this, {
+        x: this.cx,
+        y: this.cy + 130,
+        label: 'Strengthen the fortress',
+        variant: 'secondary',
+        width: 600,
+        onClick: () => this.goTo('Upgrades'),
+      });
+      this.subtitle(`${crowns} ${crowns === 1 ? 'Crown' : 'Crowns'}`, this.cy + 210);
+    }
 
     makeMuteButton(this, GAME_WIDTH - 62, 60);
 

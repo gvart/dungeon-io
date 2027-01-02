@@ -39,6 +39,7 @@ import { getStructure, STRONGHOLD_ID } from '../data/structures';
 import { damageStructure, type FortressState, getCell, inBounds, indexOf } from './grid';
 import { grantExp, type Hero, heroStats, idleTask } from './hero';
 import { addMorale, inFight, isStanding, type Morale, shakenByBlow, shakenByFall } from './morale';
+import { NO_RANKS, type Ranks } from './meta';
 import { findPath, isOpenGround, isWalkable } from './pathfind';
 import { mulberry32 } from './rng';
 import { rehydratePath, tickWorld } from './task';
@@ -235,7 +236,8 @@ export function startRaid(
   heroes: readonly Hero[],
   seed: number,
   groups: readonly RaidGroup[] = FIRST_RAID,
-  worn: ReadonlyMap<string, Worn> = new Map()
+  worn: ReadonlyMap<string, Worn> = new Map(),
+  ranks: Ranks = NO_RANKS
 ): RaidState | null {
   const hold = strongholdCell(state);
   if (hold < 0) return null;
@@ -244,7 +246,7 @@ export function startRaid(
   if (starts.length === 0) return null;
 
   const fighters = heroes.map((hero): Fighter => {
-    const { hp, attack, critPct, moveSpeed } = heroStats(hero, worn.get(hero.id));
+    const { hp, attack, critPct, moveSpeed } = heroStats(hero, worn.get(hero.id), ranks);
     return {
       hero,
       hp,
