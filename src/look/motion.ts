@@ -50,6 +50,36 @@ export function pawnTurn(
   return turn + around * 0.25;
 }
 
+/** Longer than any rank stands behind, at one cell in ten ticks. */
+const TRAIL_TICKS = 30;
+
+/** The way of a unit between the last two ticks of the rules, and lately. */
+export interface Walk {
+  from: Point;
+  to: Point;
+  walking: boolean;
+  /** In cells, since it was first seen: it moves the legs. */
+  walked: number;
+  /** The places it has come along lately, the newest last. */
+  trail: Point[];
+}
+
+/** The unit stays where it is, until it is seen walking again. */
+export function rest(w: Walk): void {
+  w.from = w.to;
+  w.walking = false;
+}
+
+/** The unit is at `at` after a tick. */
+export function walkTo(w: Walk, at: Point): void {
+  const went = Math.hypot(at.x - w.to.x, at.z - w.to.z);
+  w.from = w.to;
+  w.to = at;
+  w.walking = went > 0.001;
+  w.walked += went;
+  if (w.walking) w.trail = [...w.trail.slice(-TRAIL_TICKS), at];
+}
+
 const ABREAST = 3;
 const SIDE_STEP = 0.56;
 const RANK_STEP = 0.62;

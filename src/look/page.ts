@@ -6,7 +6,16 @@
 import Phaser from 'phaser';
 import { RAID_RULES } from '../data/enemies';
 import { FORTRESS_SKILLS } from '../data/fortressSkills';
-import { inRanks, isHeroUp, pawnTurn, placeOf, type Point } from './motion';
+import {
+  inRanks,
+  isHeroUp,
+  pawnTurn,
+  placeOf,
+  type Point,
+  rest,
+  type Walk,
+  walkTo,
+} from './motion';
 import {
   castSkill,
   type Fighter,
@@ -27,17 +36,11 @@ const BLOW_MS = 380;
 const FLASH_MS = 160;
 const FALL_MS = 500;
 const ARROW_MS = 450;
-/** Longer than any rank stands behind, at one cell in ten ticks. */
-const TRAIL_TICKS = 30;
 const RESULTS = { won: 'Raid beaten!', lost: 'Fortress lost', withdrawn: 'They gave up' };
 
 /** What the eye sees of a unit between two ticks of the rules. */
-interface Shown {
-  from: Point;
-  to: Point;
+interface Shown extends Walk {
   turn: number;
-  walked: number;
-  walking: boolean;
   blowMs: number;
   cooldownMs: number;
   flashMs: number;
@@ -45,8 +48,6 @@ interface Shown {
   /** Where it stands beside its place, and where it should, if several share a cell. */
   off: Point;
   offGoal: Point;
-  /** The places it has come along lately, the newest last. */
-  trail: Point[];
 }
 
 interface FlyingArrow extends Arrow {
@@ -234,21 +235,13 @@ class StyleTest implements HudPort {
         });
         return;
       }
-      const went = Math.hypot(at.x - s.to.x, at.z - s.to.z);
-      s.from = s.to;
-      s.to = at;
-      s.walking = went > 0.001;
-      s.walked += went;
-      if (s.walking) s.trail = [...s.trail.slice(-TRAIL_TICKS), at];
+      walkTo(s, at);
       // A cooldown that starts anew means that a blow was struck just now.
       if (cooldownMs > s.cooldownMs && cooldownMs > every - STEP_MS) s.blowMs = 0;
       s.cooldownMs = cooldownMs;
     };
     // Who fell is not noted any more: it must lie still, not go over its last step again.
-    for (const s of this.shown.values()) {
-      s.from = s.to;
-      s.walking = false;
-    }
+    for (const s of this.shown.values()) rest(s);
     for (const f of raid.fighters) {
       if (!isHeroUp(f)) continue;
       const at = placeOf(f.hero, f.step ?? f.hero.task, state.cols);
@@ -377,7 +370,7 @@ class StyleTest implements HudPort {
       if (!s || s.fallMs > FALL_MS + 400) return [];
       const x = s.from.x + (s.to.x - s.from.x) * share + s.off.x;
       const z = s.from.z + (s.to.z - s.from.z) * share + s.off.z;
-      s.turn = pawnTurn(s.turn, s, foes);
+      if (hp > 0) s.turn = pawnTurn(s.turn, s, foes);
       const result: Pawn = {
         x,
         z,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { inRanks, pawnTurn, placeOf } from './motion';
+import { inRanks, pawnTurn, placeOf, rest, type Walk, walkTo } from './motion';
 
 describe('placeOf', () => {
   it('stands in the middle of its cell', () => {
@@ -29,6 +29,28 @@ describe('pawnTurn', () => {
   });
   it('keeps its direction when nobody is near', () => {
     expect(settle([{ x: 12, z: 5 }], 1)).toBe(1);
+  });
+});
+
+describe('walkTo and rest', () => {
+  const start = { x: 1.5, z: 1.5 };
+  const walk = (): Walk => ({ from: start, to: start, walking: false, walked: 0, trail: [start] });
+  it('goes from the last place to the new one and remembers the way', () => {
+    const w = walk();
+    walkTo(w, { x: 1.6, z: 1.5 });
+    walkTo(w, { x: 1.7, z: 1.5 });
+    expect(w.from).toEqual({ x: 1.6, z: 1.5 });
+    expect(w.walking).toBe(true);
+    expect(w.walked).toBeCloseTo(0.2);
+    expect(w.trail).toHaveLength(3);
+  });
+  it('lets a unit that fell while walking lie at its last place', () => {
+    const w = walk();
+    walkTo(w, { x: 1.6, z: 1.5 });
+    rest(w);
+    expect(w.from).toEqual({ x: 1.6, z: 1.5 });
+    expect(w.to).toEqual({ x: 1.6, z: 1.5 });
+    expect(w.walking).toBe(false);
   });
 });
 
