@@ -208,7 +208,8 @@ void main() {
   // two behind one wall stay two, and the sides differ in brightness too.
   c = mix(c, flat_.rgb * (seeThrough ? vLight : 1.0), flat_.a);
   float edge = max(smoothstep(-0.3, -2.4, vWorld.y), 0.45 * smoothstep(far, far - 7.0, vWorld.z));
-  vec2 past = max(-vWorld.xz, vWorld.xz - land);
+  // Slower below, where a tall screen shows much of it.
+  vec2 past = max(-vWorld.xz, (vWorld.xz - land) * vec2(1.0, 0.5));
   edge = max(edge, 0.3 + 0.16 * max(past.x, past.y) - step(max(past.x, past.y), 0.0));
   colour = vec4(mix(c, haze, floor(clamp(edge, 0.0, 1.0) * 8.0) / 8.0), 1.0);
 }`;
