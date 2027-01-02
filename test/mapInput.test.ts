@@ -61,7 +61,7 @@ describe('a press on the map', () => {
   });
 
   it('is no tap when it is held, even if the clock has not moved yet', () => {
-    press(600, 0);
+    press(400, 0);
     expect(onTap).not.toHaveBeenCalled();
   });
 });
