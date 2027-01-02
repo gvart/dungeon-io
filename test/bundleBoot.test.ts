@@ -20,7 +20,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  */
 const distAssets = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist/assets');
 const bundle =
-  fs.existsSync(distAssets) && fs.readdirSync(distAssets).find((f) => f.endsWith('.js'));
+  fs.existsSync(distAssets) && fs.readdirSync(distAssets).find((f) => /^index-.*\.js$/.test(f));
 
 describe.skipIf(!bundle)('production bundle', () => {
   it('evaluates without a module-init crash (GAME_HEIGHT circular-import TDZ)', async () => {
