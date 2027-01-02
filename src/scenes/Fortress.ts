@@ -18,7 +18,7 @@ import {
 } from '../systems/grid';
 import { generateTerrain, isClearable, terrainAt, type TerrainType } from '../systems/terrain';
 import { loadOrCreateFortress, saveFortress } from '../systems/save';
-import { createStarterRoster, type Hero, promote } from '../systems/hero';
+import { createStarterRoster, type Hero, idleTask, promote } from '../systems/hero';
 import {
   commandAssist,
   commandGather,
@@ -39,7 +39,7 @@ import {
 } from '../systems/recruit';
 import { type HeroWorld, loadHeroes, saveHeroes } from '../systems/heroSave';
 import { hasHeroPlace, noPlaceReason, sendAway } from '../systems/housing';
-import { isWalkable } from '../systems/pathfind';
+import { isShutIn, startCell } from '../systems/startCell';
 import { TerrainRenderer } from './fortress/TerrainRenderer';
 import { MapCamera } from './fortress/MapCamera';
 import { HeroSprite } from './fortress/HeroSprite';
@@ -183,6 +183,12 @@ export class FortressScene extends BaseScene {
     if (loaded) {
       this.heroWorld = loaded;
       alignRecruitClock(loaded.recruit, this.simClock);
+      // Older builds could start a hero in a pocket between water and trees.
+      for (const hero of loaded.heroes) {
+        if (!isShutIn(this.state, this.terrain, hero)) continue;
+        const others = loaded.heroes.filter((h) => h !== hero);
+        Object.assign(hero, startCell(this.state, this.terrain, others), { task: idleTask() });
+      }
       // Paths aren't persisted — recompute them for any in-progress task.
       for (const hero of this.heroWorld.heroes) {
         rehydratePath(this.state, this.terrain, hero);
@@ -199,38 +205,11 @@ export class FortressScene extends BaseScene {
     saveHeroes(this.heroWorld);
   }
 
-  /** Nearest walkable, unoccupied cell to the map center (spiral outward). */
-  private spiralFreeCell(isOccupied: (col: number, row: number) => boolean): {
-    col: number;
-    row: number;
-  } {
-    const cx = Math.floor(this.state.cols / 2);
-    const cy = Math.floor(this.state.rows / 2);
-    const max = this.state.cols + this.state.rows;
-    for (let radius = 0; radius <= max; radius++) {
-      for (let dy = -radius; dy <= radius; dy++) {
-        for (let dx = -radius; dx <= radius; dx++) {
-          if (Math.abs(dx) + Math.abs(dy) !== radius) continue;
-          const col = cx + dx;
-          const row = cy + dy;
-          if (!isWalkable(this.state, this.terrain, col, row)) continue;
-          if (isOccupied(col, row)) continue;
-          return { col, row };
-        }
-      }
-    }
-    return { col: cx, row: cy };
-  }
-
-  /** Place starter heroes on distinct walkable cells near the map center. */
+  /** Place starter heroes on cells of their own near the map center. */
   private placeStarterHeroes(heroes: Hero[]): void {
-    const taken = new Set<string>();
-    for (const hero of heroes) {
-      const { col, row } = this.spiralFreeCell((c, r) => taken.has(`${c},${r}`));
-      hero.col = col;
-      hero.row = row;
-      taken.add(`${col},${row}`);
-    }
+    heroes.forEach((hero, i) =>
+      Object.assign(hero, startCell(this.state, this.terrain, heroes.slice(0, i)))
+    );
   }
 
   /** Seed a handful of gather nodes from the terrain's trees and rocks. */
@@ -642,11 +621,7 @@ export class FortressScene extends BaseScene {
     if (!hasHeroPlace(this.state, this.heroWorld.heroes)) return;
     const hero = acceptArrival(this.heroWorld.recruit);
     if (!hero) return;
-    const { col, row } = this.spiralFreeCell((c, r) =>
-      this.heroWorld.heroes.some((h) => h.col === c && h.row === r)
-    );
-    hero.col = col;
-    hero.row = row;
+    Object.assign(hero, startCell(this.state, this.terrain, this.heroWorld.heroes));
     this.heroWorld.heroes.push(hero);
     this.syncDuty();
     const sprite = new HeroSprite(this, hero, PAWN_RADIUS, this.heroAppearance.frameFor(hero.id));

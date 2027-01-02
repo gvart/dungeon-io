@@ -15,8 +15,8 @@ import { getStructure } from '../data/structures';
 import { getCell, type FortressState, indexOf, inBounds, isCleared } from './grid';
 import { isClearable, terrainAt, type TerrainType } from './terrain';
 
-/** Whether a hero may stand on / walk through the cell at (col,row). */
-export function isWalkable(
+/** Whether the cell at (col,row) is ground to walk on, whatever structure stands there. */
+export function isOpenGround(
   state: FortressState,
   terrain: readonly TerrainType[],
   col: number,
@@ -26,7 +26,17 @@ export function isWalkable(
   const type = terrainAt(terrain, state.cols, col, row);
   if (type === 'water') return false;
   // Uncleared obstacles block; clearing them opens the cell.
-  if (isClearable(type) && !isCleared(state, col, row)) return false;
+  return !isClearable(type) || isCleared(state, col, row);
+}
+
+/** Whether a hero may stand on / walk through the cell at (col,row). */
+export function isWalkable(
+  state: FortressState,
+  terrain: readonly TerrainType[],
+  col: number,
+  row: number
+): boolean {
+  if (!isOpenGround(state, terrain, col, row)) return false;
   const cell = getCell(state, col, row);
   if (cell !== null) {
     // A structure (even under construction) blocks unless it is passable (gate).
