@@ -44,6 +44,23 @@ describe('Troupe', () => {
     expect(troupe.pawns(0, null).heroes[0].strike).toBe(0);
   });
 
+  it('keeps bands on neighbouring cells out of each other, at any frame rate', () => {
+    const band = [6.5, 7.5].flatMap((x) =>
+      [0, 1, 2].map((i) => raider({ id: `${x}-${i}`, at: { x, z: 5.5 } }))
+    );
+    for (const frameMs of [16, 50]) {
+      const troupe = after(band);
+      for (let ms = 0; ms < 2000; ms += frameMs) troupe.age(frameMs);
+      const { raiders } = troupe.pawns(0, null);
+      raiders.forEach((a, i) => {
+        expect(Math.hypot(a.x - band[i].at.x, a.z - band[i].at.z)).toBeLessThan(1.51);
+        for (const b of raiders.slice(i + 1)) {
+          expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThan(0.5);
+        }
+      });
+    }
+  });
+
   it('lets the fallen fall once the arrow lands, lie a while and be gone', () => {
     const troupe = after([raider()]);
     troupe.refresh([raider({ hp: 0 })]);
