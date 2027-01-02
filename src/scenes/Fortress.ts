@@ -13,6 +13,7 @@ import {
   inBounds,
   levelUp,
   placeStructure,
+  priceOf,
   removeStructure,
   structureBuildProgress,
 } from '../systems/grid';
@@ -507,6 +508,7 @@ export class FortressScene extends BaseScene {
         this.selection = sel;
       },
       onLevelUp: () => this.handleLevelUp(),
+      priceOf: (defId) => priceOf(this.state, defId),
     });
     this.uiLayer.add(this.buildPanel.root);
 

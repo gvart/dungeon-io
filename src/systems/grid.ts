@@ -18,6 +18,7 @@ import {
   levelUpCost,
   MAX_LEVEL,
   STARTING_RESOURCES,
+  STRONGHOLD_ID,
 } from '../data/structures';
 import { randomSeed } from './rng';
 import {
@@ -106,6 +107,16 @@ export function isCellBuildable(
 }
 
 /**
+ * What a structure costs now. The first stronghold never costs more than there is:
+ * without one nothing more can be earned, and the fortress would be lost for good.
+ */
+export function priceOf(state: FortressState, defId: string): number {
+  const cost = getStructure(defId)?.cost ?? 0;
+  const isFirst = defId === STRONGHOLD_ID && !hasStructure(state, STRONGHOLD_ID);
+  return isFirst ? Math.min(cost, state.resources) : cost;
+}
+
+/**
  * Whether `defId` can be placed at (col,row): in bounds, the cell is empty, the
  * terrain is buildable (or cleared), the def exists and is affordable, the
  * fortress level is high enough, and any `unique` def is not already placed.
@@ -124,7 +135,7 @@ export function canPlace(
   if (!def) return false;
   if (state.level < def.requiredLevel) return false;
   if (def.unique && hasStructure(state, defId)) return false;
-  return state.resources >= def.cost;
+  return state.resources >= priceOf(state, defId);
 }
 
 /**
@@ -140,9 +151,8 @@ export function placeStructure(
   defId: string
 ): boolean {
   if (!canPlace(state, terrain, col, row, defId)) return false;
-  const def = getStructure(defId)!;
+  state.resources -= priceOf(state, defId); // before it stands there
   state.cells[indexOf(state, col, row)] = { structureId: defId, build: 0 };
-  state.resources -= def.cost;
   return true;
 }
 

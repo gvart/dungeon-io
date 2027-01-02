@@ -16,6 +16,8 @@ export interface BuildPanelConfig {
   onChange: (selection: BuildSelection) => void;
   /** Tapped the Level-Up control. */
   onLevelUp: () => void;
+  /** What a structure costs right now. */
+  priceOf: (defId: string) => number;
 }
 
 /**
@@ -51,7 +53,10 @@ export class BuildPanel {
   private level = 1;
   private resources = 0;
 
-  constructor(scene: Phaser.Scene, cfg: BuildPanelConfig) {
+  constructor(
+    scene: Phaser.Scene,
+    private readonly cfg: BuildPanelConfig
+  ) {
     this.root = scene.add.container(0, 0).setVisible(false);
 
     const bg = scene.add.graphics();
@@ -218,7 +223,9 @@ export class BuildPanel {
       const places = def.heroPlaces ? `   +${def.heroPlaces} hero` : '';
       chip
         .setEnabled(!locked)
-        .setSub((locked ? `Lv ${def.requiredLevel}` : `${def.cost}`) + places);
+        .setSub(
+          (locked ? `Lv ${def.requiredLevel}` : `${this.cfg.priceOf(id) || 'free'}`) + places
+        );
     }
 
     if (this.level >= MAX_LEVEL) {

@@ -18,6 +18,7 @@ import {
   isUnderConstruction,
   levelUp,
   placeStructure,
+  priceOf,
   damageStructure,
   removeStructure,
   structureBuildProgress,
@@ -47,6 +48,27 @@ describe('canPlace / placeStructure', () => {
     expect(placeStructure(s, t, 2, 2, STRONGHOLD_ID)).toBe(true);
     expect(getCell(s, 2, 2)).toEqual({ structureId: STRONGHOLD_ID, build: 0 });
     expect(s.resources).toBe(STARTING_RESOURCES - STRUCTURES[STRONGHOLD_ID].cost);
+  });
+
+  it.each([
+    [0, 0],
+    [49, 0],
+    [50, 0],
+    [200, 150],
+  ])('sells the first stronghold for what there is: %i resources leave %i', (has, leaves) => {
+    const s = createInitialFortress(1);
+    const t = grass(s);
+    s.resources = has;
+    expect(priceOf(s, STRONGHOLD_ID)).toBe(has - leaves);
+    expect(placeStructure(s, t, 2, 2, STRONGHOLD_ID)).toBe(true);
+    expect(s.resources).toBe(leaves);
+    // Never a second one, and everything else at its price.
+    expect(placeStructure(s, t, 4, 4, STRONGHOLD_ID)).toBe(false);
+    expect(priceOf(s, STRONGHOLD_ID)).toBe(50);
+    expect(removeStructure(s, 2, 2)).toBe(false);
+    s.resources = STRUCTURES.wall.cost - 1;
+    expect(placeStructure(s, t, 4, 4, 'wall')).toBe(false);
+    expect(s.resources).toBe(STRUCTURES.wall.cost - 1);
   });
 
   it('allows only one unique stronghold', () => {

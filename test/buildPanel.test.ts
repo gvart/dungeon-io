@@ -17,6 +17,7 @@ describe('what a building is for', () => {
   let scene: Phaser.Scene;
   let panel: { chips: Map<string, Chip>; purpose: Phaser.GameObjects.Text } & BuildPanel;
   let chosen: BuildSelection[];
+  const prices = new Map<string, number>();
 
   beforeAll(async () => {
     scene = await new Promise<Phaser.Scene>((resolve) => {
@@ -38,9 +39,11 @@ describe('what a building is for', () => {
 
   beforeEach(() => {
     chosen = [];
+    prices.clear();
     panel = new BuildPanel(scene, {
       onChange: (s) => chosen.push(s),
       onLevelUp: () => undefined,
+      priceOf: (id) => prices.get(id) ?? STRUCTURES[id].cost,
     }) as unknown as typeof panel;
     panel.open();
   });
@@ -66,6 +69,21 @@ describe('what a building is for', () => {
     tap('wall');
     panel.close();
     expect(panel.purpose.text).toBe('');
+  });
+
+  it('shows what each one costs now', () => {
+    const shown = (id: string) =>
+      (panel.chips.get(id) as unknown as { subText: { text: string } }).subText.text;
+    expect(shown('stronghold')).toBe('50');
+    for (const [price, text] of [
+      [49, '49'],
+      [0, 'free'],
+    ] as const) {
+      prices.set('stronghold', price);
+      panel.setResources(price);
+      expect(shown('stronghold')).toBe(text);
+      expect(shown('wall')).toContain(`${STRUCTURES.wall.cost}`);
+    }
   });
 
   it('says what a locked one needs, without choosing it', () => {
