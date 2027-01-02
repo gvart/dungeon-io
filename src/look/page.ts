@@ -6,6 +6,7 @@
 import Phaser from 'phaser';
 import { RAID_RULES } from '../data/enemies';
 import { FORTRESS_SKILLS } from '../data/fortressSkills';
+import { canDraw } from './canDraw';
 import {
   inRanks,
   isHeroUp,
@@ -407,6 +408,7 @@ class StyleTest implements HudPort {
 }
 
 export async function startStyleTest(host: HTMLElement): Promise<void> {
+  if (!canDraw(host)) return;
   const font = new FontFace('Fortgion Pixel', 'url(assets/fonts/FortgionPixel.ttf)');
   document.fonts.add(await font.load());
   host.style.position = 'fixed';
