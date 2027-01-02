@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RAID_RULES } from '../data/enemies';
 import { WAVES } from '../data/waves';
-import { createInitialFortress, type FortressState } from './grid';
+import { advanceBuild, createInitialFortress, type FortressState, placeStructure } from './grid';
 import { createStarterRoster, type Hero } from './hero';
 import { deserializeHeroes, serializeHeroes } from './heroSave';
 import { isStanding } from './morale';
@@ -14,6 +14,7 @@ import { commandGuard, rehydratePath, tickWorld } from './task';
 import { generateTerrain, type TerrainType } from './terrain';
 import {
   callNextWave,
+  earlyBonus,
   isBreak,
   resumeRun,
   runFelled,
@@ -115,6 +116,47 @@ describe('a run taken up again after a reload', () => {
       }
       expect(reloads).toBeGreaterThan(0);
       expect(ending(game)).toEqual(ending(whole));
+    }
+  }, 60_000);
+
+  it('starts the next wave from what was built and ordered late in the break', () => {
+    for (let seed = 1; seed <= 8; seed++) {
+      const game = newGame(seed);
+      playTo(game, isBreak);
+      if (game.run.over) continue;
+      saveRun(game.run); // once, as the break begins
+      const { state, terrain, heroes, run } = game;
+      playTo(game, () => run.breakLeftMs <= 12_000);
+
+      const free = state.cells
+        .map((_, cell) => ({ col: cell % state.cols, row: Math.floor(cell / state.cols) }))
+        .filter(({ col, row }) => heroes.every((h) => h.col !== col || h.row !== row));
+      const site = free.find(({ col, row }) => placeStructure(state, terrain, col, row, 'wall'))!;
+      advanceBuild(state, site.col, site.row, 1);
+      const walker = heroes.find((_, i) => isStanding(run.raid.fighters[i]))!;
+      const from = { col: walker.col, row: walker.row };
+      const goal = free.find(
+        ({ col, row }) =>
+          Math.abs(col - from.col) + Math.abs(row - from.row) === 2 &&
+          commandGuard(state, terrain, walker, col, row)
+      )!;
+      playTo(game, () => walker.col === goal.col && walker.row === goal.row);
+      expect(isBreak(run)).toBe(true);
+      expect(walker).toMatchObject(goal);
+
+      const again = reload(game);
+      for (const g of [game, again]) {
+        const paid = earlyBonus(g.run);
+        expect(callNextWave(g.run, g.state, g.terrain)).toBe(true);
+        g.state.resources -= paid;
+        playTo(g, isBreak);
+      }
+      const end = ({ run, ...rest }: Game) => ({
+        ...ending({ run, ...rest }),
+        score: [run.wave, run.beaten, runFelled(run)],
+        fighters: run.raid.fighters.map(({ hp, morale, fled }) => ({ hp, morale, fled })),
+      });
+      expect(end(again)).toEqual(end(game));
     }
   }, 60_000);
 
