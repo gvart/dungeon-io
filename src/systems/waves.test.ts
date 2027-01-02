@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { WAVES } from '../data/waves';
-import { createInitialFortress, indexOf } from './grid';
-import { createStarterRoster } from './hero';
+import { createInitialFortress, type FortressState, indexOf } from './grid';
+import { createStarterRoster, type Hero } from './hero';
 import { isWalkable } from './pathfind';
 import { castSkill, type RaidEvent } from './raid';
-import { generateTerrain } from './terrain';
+import { commandGuard } from './task';
+import { generateTerrain, type TerrainType } from './terrain';
 import {
   callNextWave,
   isBreak,
@@ -20,8 +21,16 @@ import {
 const TICK = 100;
 const SEEDS = Array.from({ length: 20 }, (_, seed) => seed);
 
+/** Changes the fortress or the orders before a run begins. */
+type Setup = (game: {
+  state: FortressState;
+  terrain: TerrainType[];
+  heroes: Hero[];
+  hold: { col: number; row: number };
+}) => void;
+
 /** A run of the starter team, placed as the game places it. */
-function starterRun(seed: number) {
+function starterRun(seed: number, setup: Setup = () => undefined) {
   const state = createInitialFortress(seed);
   const terrain = generateTerrain(seed, state.cols, state.rows);
   const fromCenter = (p: { col: number; row: number }): number =>
@@ -33,6 +42,7 @@ function starterRun(seed: number) {
   const heroes = createStarterRoster(seed);
   heroes.forEach((h, i) => Object.assign(h, near[i]));
   state.cells[indexOf(state, near[3].col, near[3].row)] = { structureId: 'stronghold' };
+  setup({ state, terrain, heroes, hold: near[3] });
   const run = startRun(state, terrain, heroes, seed)!;
   const tick = (): RaidEvent[] => tickRun(run, state, terrain, TICK);
   return { run, state, terrain, heroes, tick };
@@ -196,3 +206,23 @@ describe('balance over 20 starter teams without building', () => {
     expect(mean(withSkills) - mean(without)).toBeGreaterThanOrEqual(1);
   }, 60_000);
 });
+
+it('beats at least a wave more with a tower beside the guard', () => {
+  const beaten = (tower: boolean): number => {
+    const waves = SEEDS.map((seed) => {
+      const game = starterRun(seed, ({ state, terrain, heroes, hold }) => {
+        const free = (col: number, row: number) => isWalkable(state, terrain, col, row);
+        const around = [-1, 0, 1].flatMap((dr) => [-1, 0, 1].map((dc) => [dc, dr]));
+        const [dc, dr] = around.find(([c, r]) => !(c && r) && free(hold.col + c, hold.row + r))!;
+        const [col, row] = [hold.col + dc, hold.row + dr];
+        if (tower) state.cells[indexOf(state, col, row)] = { structureId: 'tower' };
+        const post = around.find(([c, r]) => (c || r) && free(col + c, row + r))!;
+        commandGuard(state, terrain, heroes[0], col + post[0], row + post[1]);
+      });
+      play(game);
+      return game.run.beaten;
+    });
+    return waves.reduce((a, b) => a + b) / waves.length;
+  };
+  expect(beaten(true)).toBeGreaterThanOrEqual(beaten(false) + 1);
+}, 60_000);
