@@ -91,16 +91,16 @@ export class FightEffects {
     });
   }
 
-  /** A long thrust from a hero over a wall at a raider, and back. */
+  /** A spear that grows from a hero over a wall to a raider, and goes back. */
   thrust(from: Point, to: Point): void {
+    const reach = Math.hypot(to.x - from.x, to.y - from.y);
     const spear = this.drawing(from);
-    spear.lineStyle(7, HEX.bg, 1).lineBetween(-70, 0, 0, 0);
-    spear.lineStyle(4, HEX.gold, 1).lineBetween(-70, 0, 0, 0);
+    spear.lineStyle(7, HEX.bg, 1).lineBetween(0, 0, reach, 0);
+    spear.lineStyle(4, HEX.gold, 1).lineBetween(0, 0, reach, 0);
     spear.setRotation(Math.atan2(to.y - from.y, to.x - from.x));
     this.scene.tweens.add({
       targets: spear,
-      x: to.x,
-      y: to.y,
+      scaleX: { from: 0.2, to: 1 },
       duration: 110,
       yoyo: true,
       onComplete: () => spear.destroy(),
