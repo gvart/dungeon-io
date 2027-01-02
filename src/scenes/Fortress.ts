@@ -41,6 +41,15 @@ import {
 import { type HeroWorld, loadHeroes, saveHeroes } from '../systems/heroSave';
 import { hasHeroPlace, noPlaceReason, sendAway } from '../systems/housing';
 import { isShutIn, startCell } from '../systems/startCell';
+import { loadBestRun } from '../systems/bestRun';
+import {
+  dueLine,
+  isKept,
+  keepKnownLine,
+  type KeptLine,
+  loadKnownLines,
+} from '../systems/firstLines';
+import { FIRST_LINES } from '../data/firstLines';
 import { TerrainRenderer } from './fortress/TerrainRenderer';
 import { MapCamera } from './fortress/MapCamera';
 import { HeroSprite } from './fortress/HeroSprite';
@@ -61,6 +70,8 @@ const FOOTER_TOP = GAME_HEIGHT - 200;
 const MAP_INSETS = { top: HEADER_BOTTOM + 24, bottom: GAME_HEIGHT - FOOTER_TOP };
 /** Resources auto-saved at most this often (sim ms) while heroes work. */
 const SAVE_INTERVAL_MS = 4000;
+/** The middle of the strip between the panels and the footer buttons. */
+const GUIDE_Y = GAME_HEIGHT - 179;
 /** Tap-pick radius (world px) for selecting a pawn — forgiving for touch. */
 const HERO_PICK_RADIUS = 36;
 
@@ -94,6 +105,11 @@ export class FortressScene extends BaseScene {
 
   private buildPanel!: BuildPanel;
   private hudText!: Phaser.GameObjects.Text;
+  /** What to do next, for a new player or when no raid is possible. */
+  private guide!: Phaser.GameObjects.Text;
+  /** As of the beginning of this visit: a line seen now stays until it is done. */
+  private knownLines = new Set<KeptLine>();
+  private isVeteran = false;
 
   // Hero/garrison layer.
   private heroWorld!: HeroWorld;
@@ -120,6 +136,8 @@ export class FortressScene extends BaseScene {
   create(data: { startRun?: boolean } = {}): void {
     this.state = loadOrCreateFortress();
     this.terrain = generateTerrain(this.state.seed, this.state.cols, this.state.rows);
+    this.knownLines = loadKnownLines();
+    this.isVeteran = loadBestRun() !== null;
 
     // Layers: map (pannable) and UI (fixed). Gate each by camera so neither
     // double-renders. Setting cameraFilter on the root containers gates the
@@ -176,6 +194,7 @@ export class FortressScene extends BaseScene {
     this.buildUi();
     this.updateHud();
     this.syncHeroes();
+    this.raid.resume();
     if (data.startRun) this.raid.begin();
   }
 
@@ -511,6 +530,17 @@ export class FortressScene extends BaseScene {
       .text(this.cx, 116, '', { fontFamily: FONT_FAMILY, fontSize: FONT.body, color: COLORS.text })
       .setOrigin(0.5);
     this.uiLayer.add(this.hudText);
+    this.guide = this.add
+      .text(this.cx, GUIDE_Y, '', {
+        fontFamily: FONT_FAMILY,
+        fontSize: '22px',
+        color: COLORS.text,
+        stroke: COLORS.bg,
+        strokeThickness: 6,
+        align: 'center',
+      })
+      .setOrigin(0.5);
+    this.uiLayer.add(this.guide);
 
     this.buildPanel = new BuildPanel(this, {
       onChange: (sel) => {
@@ -586,6 +616,8 @@ export class FortressScene extends BaseScene {
       },
       {
         onWave: () => {
+          this.knownLines.add('raid');
+          keepKnownLine('raid');
           if (this.buildPanel.isOpen()) this.toggleBuild();
           this.arrivalPrompt.hide();
           this.syncDuty();
@@ -662,8 +694,26 @@ export class FortressScene extends BaseScene {
 
   private updateHud(): void {
     this.raid.updateHud();
+    this.updateGuide();
     this.buildPanel.setLevel(this.state.level);
     this.buildPanel.setResources(this.state.resources);
+  }
+
+  private updateGuide(): void {
+    const { state } = this;
+    const line = this.raid.isFighting()
+      ? null
+      : dueLine({
+          state,
+          heroes: this.heroWorld.heroes,
+          canRaid: this.raid.canBegin(),
+          breakAfterWave: this.raid.breakAfterWave(),
+          aimsAssist: this.heroPanel.armedCommand() === 'assist',
+          isVeteran: this.isVeteran,
+          known: this.knownLines,
+        });
+    this.guide.setText(line ? FIRST_LINES[line] : '');
+    if (line && line !== 'raid' && isKept(line)) keepKnownLine(line);
   }
 
   private handleLevelUp(): void {

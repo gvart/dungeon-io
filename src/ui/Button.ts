@@ -14,7 +14,7 @@ export interface ButtonConfig {
   variant?: ButtonVariant;
   width?: number;
   height?: number;
-  /** When set, the button shows this drawn icon centered instead of `label`. */
+  /** When set, the button shows this drawn icon, and `label` in small letters below it. */
   icon?: ButtonIcon;
 }
 
@@ -88,6 +88,16 @@ export class Button extends Phaser.GameObjects.Container {
       this.icon = scene.add.graphics();
       this.iconKind = config.icon;
       this.add(this.icon);
+      const name = scene.add
+        .text(0, this.btnH / 2 + 18, config.label, {
+          fontFamily: FONT_FAMILY,
+          fontSize: FONT.small,
+          color: COLORS.text,
+          stroke: COLORS.bg,
+          strokeThickness: 6,
+        })
+        .setOrigin(0.5);
+      this.add(name);
     } else {
       this.label = scene.add
         .text(0, hasArt ? -2 : 0, config.label, {

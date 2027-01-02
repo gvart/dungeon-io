@@ -21,13 +21,16 @@ import {
 import { isBetterRun, loadBestRun, recordRun, type RunScore } from '../../systems/bestRun';
 import {
   callNextWave,
+  earlyBonus,
   giveUpRun,
   isBreak,
+  resumeRun,
   runFelled,
   type RunState,
   startRun,
   tickRun,
 } from '../../systems/waves';
+import { clearRun, loadRun, saveRun } from '../../systems/runSave';
 import { heroPlaces } from '../../systems/housing';
 import { randomSeed } from '../../systems/rng';
 import type { TerrainType } from '../../systems/terrain';
@@ -109,7 +112,8 @@ export interface RaidHost {
 /**
  * The raid side of the Fortress scene: runs the waves and the breaks between them,
  * draws raiders and blows, moves the camera with the fight and owns the raid part
- * of the HUD. Created anew with each visit to the scene. A run is never saved.
+ * of the HUD. Created anew with each visit to the scene. Each break is saved, so
+ * that a run survives a reload of the page; leaving the scene ends it.
  */
 export class FortressRaid {
   /** The run under way; once it is over the scene moves on to the results. */
@@ -133,6 +137,8 @@ export class FortressRaid {
   /** The camera follows the fight until the player moves the map. */
   private following = false;
   private acc = 0;
+  /** Whether a run could begin, as of the last look at the HUD outside of one. */
+  private ready = false;
 
   constructor(
     private readonly stage: RaidStage,
@@ -195,6 +201,16 @@ export class FortressRaid {
     );
   }
 
+  /** Whether a raid could begin now. */
+  canBegin(): boolean {
+    return this.ready;
+  }
+
+  /** The wave before the break that is under way, or null. */
+  breakAfterWave(): number | null {
+    return this.run && isBreak(this.run) ? this.run.wave : null;
+  }
+
   /** The player took over the camera. */
   stopFollowing(): void {
     this.following = false;
@@ -204,6 +220,7 @@ export class FortressRaid {
   abandon(): void {
     const raid = this.run?.raid;
     if (raid && !raid.outcome) settleHeroes(raid, this.stage.state, this.stage.terrain);
+    if (this.run) clearRun();
   }
 
   /** How far a unit is drawn from its true place. */
@@ -244,6 +261,21 @@ export class FortressRaid {
     this.bestBefore = loadBestRun();
     this.acc = 0;
     this.showWave(run);
+  }
+
+  /** Go on with the run that a reload of the page interrupted, if there is one. */
+  resume(): void {
+    const saved = loadRun();
+    if (this.run || !saved) return;
+    const { state, terrain, heroes } = this.stage;
+    this.run = resumeRun(saved, state, terrain, heroes);
+    if (!this.run) {
+      clearRun();
+      return;
+    }
+    this.bestBefore = loadBestRun();
+    this.syncRaid(this.run.raid);
+    this.host.updateHud();
   }
 
   /** A tap on "Next wave now". */
@@ -332,11 +364,14 @@ export class FortressRaid {
     if (run.raid.outcome === 'won') playSound(this.stage.scene, 'waveWon');
     if (run.beaten > 0) recordRun(this.score(run));
     this.host.onBreak();
+    saveRun(run);
   }
 
   private finish(run: RunState, gaveUp = false): void {
+    clearRun();
     const score = this.score(run);
-    const isBest = score.waves > 0 && (!this.bestBefore || isBetterRun(score, this.bestBefore));
+    // After a reload the record may be this very run's, so an equal one counts too.
+    const isBest = score.waves > 0 && (!this.bestBefore || !isBetterRun(this.bestBefore, score));
     if (isBest) recordRun(score);
     this.syncRaid(run.raid);
     // After giving up, the screen stays as it is while it fades out.
@@ -549,18 +584,14 @@ export class FortressRaid {
       return;
     }
     if (inBreak) {
-      this.hint.setText(`Now: +${WAVES.earlyBonus} resources`);
+      const bonus = earlyBonus(run);
+      this.hint.setText(bonus > 0 ? `Now: +${bonus} resources` : '');
       return;
     }
 
-    const ready = canStartRaid(state, this.stage.terrain);
-    const finished = state.cells.some(
-      (c) => c?.structureId === STRONGHOLD_ID && c.build === undefined
-    );
-    footer.raid.setEnabled(ready);
-    this.hint.setText(
-      ready ? '' : finished ? 'No way in for raiders: clear some trees' : 'Build a stronghold first'
-    );
+    this.ready = canStartRaid(state, this.stage.terrain);
+    footer.raid.setEnabled(this.ready);
+    this.hint.setText('');
   }
 
   /** The countdown to the fall of the fortress, or to the next wave. */
@@ -568,9 +599,11 @@ export class FortressRaid {
     const { run } = this;
     if (run && isBreak(run)) {
       const won = run.raid.outcome === 'won';
-      const last = won
-        ? `Wave ${run.wave} beaten: +${RAID_RULES.rewardResources} resources`
-        : `Wave ${run.wave} withdrew: no reward`;
+      const last = run.resumed
+        ? 'Your run goes on'
+        : won
+          ? `Wave ${run.wave} beaten: +${RAID_RULES.rewardResources} resources`
+          : `Wave ${run.wave} withdrew: no reward`;
       const next = `Wave ${run.wave + 1} in ${Math.ceil(run.breakLeftMs / 1000)}`;
       this.alert.setColor(COLORS.gold).setText(`${last}\n${next}`);
       return;

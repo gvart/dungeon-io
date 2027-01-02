@@ -4,7 +4,7 @@
  * Each wave is a raid of its own (`raid.ts`), put together here from the run's
  * seed. What lasts from wave to wave is the health of the heroes: the standing
  * get some of it back, and whoever has fallen or fled stays out until it is over.
- * Nothing about a run is saved except the best one (`bestRun.ts`).
+ * Each break is saved (`runSave.ts`), so that a run can go on after a reload.
  */
 
 import type { RaidGroup } from '../data/enemies';
@@ -15,6 +15,7 @@ import type { Hero } from './hero';
 import { addMorale, isStanding } from './morale';
 import { type RaidEvent, type RaidState, settleHeroes, startRaid, tickRaid } from './raid';
 import { mulberry32 } from './rng';
+import type { SavedRun } from './runSave';
 import type { TerrainType } from './terrain';
 
 export interface RunState {
@@ -31,6 +32,8 @@ export interface RunState {
   felledBefore: number;
   /** Time played, breaks included. */
   clockMs: number;
+  /** In a break that came back after a reload, which earns no early bonus. */
+  resumed: boolean;
   over: boolean;
 }
 
@@ -97,9 +100,44 @@ export function startRun(
       beaten: 0,
       felledBefore: 0,
       clockMs: 0,
+      resumed: false,
       over: false,
     }
   );
+}
+
+/**
+ * Take up a saved run again, at the beginning of its break, or return null if it
+ * does not fit the fortress and the heroes any more.
+ */
+export function resumeRun(
+  saved: SavedRun,
+  state: FortressState,
+  terrain: readonly TerrainType[],
+  heroes: readonly Hero[]
+): RunState | null {
+  const fighters = new Map(saved.fighters.map((f) => [f.id, f]));
+  if (fighters.size !== heroes.length || !heroes.every((h) => fighters.has(h.id))) return null;
+  const raid = startRaid(state, terrain, heroes, waveSeed(saved.seed, saved.wave), []);
+  if (!raid) return null;
+  raid.outcome = 'withdrawn'; // a wave without raiders, and over
+  for (const f of raid.fighters) {
+    const { hp, morale, fled } = fighters.get(f.hero.id)!;
+    f.hp = Math.min(hp, f.maxHp);
+    f.morale = Math.min(morale, MORALE.max);
+    f.fled = fled;
+  }
+  return {
+    seed: saved.seed,
+    wave: saved.wave,
+    raid,
+    breakLeftMs: WAVES.breakMs,
+    beaten: saved.beaten,
+    felledBefore: saved.felled,
+    clockMs: saved.clockMs,
+    resumed: true,
+    over: false,
+  };
 }
 
 /** Whether the run is between two waves. */
@@ -153,6 +191,11 @@ export function tickRun(
   return events;
 }
 
+/** What calling the next wave early earns in this break. */
+export function earlyBonus(run: RunState): number {
+  return run.resumed ? 0 : WAVES.earlyBonus;
+}
+
 /** Call the next wave before the break is over, for a small bonus. */
 export function callNextWave(
   run: RunState,
@@ -160,9 +203,10 @@ export function callNextWave(
   terrain: readonly TerrainType[]
 ): boolean {
   if (!isBreak(run)) return false;
+  const bonus = earlyBonus(run);
   enterNextWave(run, state, terrain);
   if (run.over) return false;
-  state.resources += WAVES.earlyBonus;
+  state.resources += bonus;
   return true;
 }
 
@@ -201,5 +245,6 @@ function enterNextWave(run: RunState, state: FortressState, terrain: readonly Te
   });
   run.felledBefore += felledIn(last);
   run.wave = wave;
+  run.resumed = false;
   run.raid = raid;
 }
