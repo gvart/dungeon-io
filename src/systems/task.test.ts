@@ -12,6 +12,7 @@ import {
   commandGather,
   commandGuard,
   commandMove,
+  describeTask,
   type GatherNode,
   stepAside,
   tickWorld,
@@ -198,5 +199,34 @@ describe('gather task', () => {
       reported.push(...depletedCells);
     }
     expect(reported).toEqual([indexOf(s, 3, 3)]);
+  });
+});
+
+describe('describeTask', () => {
+  it('tells building from repairing', () => {
+    const s = createInitialFortress(1);
+    const t = grass(s);
+    const h = hero(0, 0);
+    s.cells[indexOf(s, 3, 3)] = { structureId: 'wall', build: 0 };
+    expect(commandAssist(s, t, h, 3, 3)).toBe(true);
+    expect(describeTask(s, h, false)).toBe('Building');
+    s.cells[indexOf(s, 3, 3)] = { structureId: 'wall', damage: 20 };
+    expect(describeTask(s, h, false)).toBe('Repairing');
+  });
+
+  it('tells the way to a post from standing there', () => {
+    const s = createInitialFortress(1);
+    const t = grass(s);
+    const h = hero(0, 0);
+    expect(commandGuard(s, t, h, 0, 3)).toBe(true);
+    expect(describeTask(s, h, false)).toBe('Walking to the post');
+    run(s, t, [h], [], 60);
+    expect(describeTask(s, h, true)).toBe('On guard');
+  });
+
+  it('says that a hero without orders defends in a fight', () => {
+    const s = createInitialFortress(1);
+    expect(describeTask(s, hero(0, 0), true)).toBe('Defending');
+    expect(describeTask(s, hero(0, 0), false)).toBe('Waiting for orders');
   });
 });

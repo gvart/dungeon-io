@@ -9,11 +9,23 @@ import { canPromote, type Hero, heroStats } from '../systems/hero';
 export type HeroCommand = 'move' | 'guard' | 'assist' | 'gather';
 
 export interface HeroPanelConfig {
+  /** What the hero is doing, in words for the player. */
+  describe: (hero: Hero) => string;
   onCommand: (cmd: HeroCommand) => void;
   onPromote: () => void;
   /** Asked for twice in a row: the hero shall leave for good. */
   onSendAway: () => void;
   onClose: () => void;
+}
+
+/** What a hero can be told to do right now. */
+export interface HeroDuty {
+  /** Fallen in this run, so no orders at all. */
+  fallen: boolean;
+  /** Whether heroes work now; during a fight they are only moved and posted. */
+  canWork: boolean;
+  /** Why the hero cannot be sent away, or null. */
+  staysBecause: string | null;
 }
 
 /** Bottom sheet: pin to the bottom of the device-aspect canvas (see BuildPanel). */
@@ -51,13 +63,15 @@ export class HeroPanel {
   private readonly sendAwayChip: Chip;
   /** When "Send away" was tapped for the first time, or null. */
   private askedAt: number | null = null;
-  private maySendAway = true;
-  private inRaid = false;
+  private duty: HeroDuty = { fallen: false, canWork: true, staysBecause: null };
   private opened = false;
   private armed: HeroCommand | null = null;
   private hero: Hero | null = null;
 
-  constructor(scene: Phaser.Scene, cfg: HeroPanelConfig) {
+  constructor(
+    scene: Phaser.Scene,
+    private readonly cfg: HeroPanelConfig
+  ) {
     this.root = scene.add.container(0, 0).setVisible(false);
 
     const bg = scene.add.graphics();
@@ -187,20 +201,17 @@ export class HeroPanel {
     this.root.setVisible(false);
   }
 
-  /** The last hero cannot be sent away. */
-  setMaySendAway(may: boolean): void {
-    this.maySendAway = may;
-    this.refreshSendAway();
+  /** Grey out what the hero cannot be told now, and drop an order armed for it. */
+  setDuty(duty: HeroDuty): void {
+    this.duty = duty;
+    if (duty.staysBecause !== null) this.askedAt = null;
+    if (this.armed && !this.canOrder(this.armed)) this.armed = null;
+    for (const [id, chip] of this.commandChips) chip.setEnabled(this.canOrder(id));
+    this.refresh();
   }
 
-  /** During a raid heroes cannot be sent to work or away, only moved and posted. */
-  setWorkEnabled(enabled: boolean): void {
-    this.inRaid = !enabled;
-    this.askedAt = null;
-    this.refreshSendAway();
-    if (!enabled && (this.armed === 'assist' || this.armed === 'gather')) this.clearArmed();
-    this.commandChips.get('assist')?.setEnabled(enabled);
-    this.commandChips.get('gather')?.setEnabled(enabled);
+  private canOrder(cmd: HeroCommand): boolean {
+    return !this.duty.fallen && (this.duty.canWork || cmd === 'move' || cmd === 'guard');
   }
 
   /** Re-read the hero (after a task/level change) and repaint. */
@@ -214,7 +225,7 @@ export class HeroPanel {
       `HP ${Math.round(s.hp)}    ATK ${Math.round(s.attack)}    Crit ${Math.round(s.critPct)}%\n` +
         `Move ${s.moveSpeed.toFixed(2)}    Work ${s.workSpeed.toFixed(2)}    EXP ${Math.round(h.exp)}`
     );
-    this.taskText.setText(`Task: ${h.task.kind}`);
+    this.taskText.setText(this.duty.fallen ? 'Fallen: back after this run' : this.cfg.describe(h));
     this.promoteChip.setEnabled(canPromote(h)).setSub(canPromote(h) ? 'ready' : `Lv ${h.level}`);
     this.refreshArmed();
     this.refreshSendAway();
@@ -231,10 +242,10 @@ export class HeroPanel {
   private refreshSendAway(): void {
     const asked = this.askedAt !== null;
     this.sendAwayChip
-      .setEnabled(this.maySendAway && !this.inRaid)
+      .setEnabled(this.duty.staysBecause === null)
       .setSelected(asked)
       .setTitle(asked ? 'Really?' : 'Send away')
-      .setSub(asked ? 'tap again: for good' : this.maySendAway ? '' : 'last hero');
+      .setSub(asked ? 'tap again: for good' : (this.duty.staysBecause ?? ''));
   }
 
   private refreshArmed(): void {

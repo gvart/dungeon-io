@@ -90,12 +90,14 @@ export class Chip extends Phaser.GameObjects.Container {
   }
 
   setSelected(active: boolean): this {
+    if (this.selected === active) return this;
     this.selected = active;
     this.redraw();
     return this;
   }
 
   setEnabled(enabled: boolean): this {
+    if (this.enabled === enabled) return this;
     this.enabled = enabled;
     this.redraw();
     return this;

@@ -320,3 +320,25 @@ export function rehydratePath(
   t.path = path;
   t.stepFrac = 0;
 }
+
+/** What a hero is doing, in words for the player. */
+export function describeTask(state: FortressState, hero: Hero, isFighting: boolean): string {
+  const { kind, targetCol, targetRow, path } = hero.task;
+  switch (kind) {
+    case 'move':
+      return 'Walking';
+    case 'guard':
+      return path ? 'Walking to the post' : 'On guard';
+    case 'assistBuild': {
+      const isSite =
+        targetCol !== undefined &&
+        targetRow !== undefined &&
+        isUnderConstruction(state, targetCol, targetRow);
+      return isSite ? 'Building' : 'Repairing';
+    }
+    case 'gather':
+      return 'Gathering';
+    default:
+      return isFighting ? 'Defending' : 'Waiting for orders';
+  }
+}
