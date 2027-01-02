@@ -36,7 +36,7 @@ export function isWalkable(
 }
 
 /** Orthogonal neighbor offsets, fixed order for deterministic expansion. */
-const NEIGHBORS: ReadonlyArray<readonly [number, number]> = [
+export const NEIGHBORS: ReadonlyArray<readonly [number, number]> = [
   [0, -1],
   [1, 0],
   [0, 1],
@@ -49,8 +49,9 @@ function manhattan(c1: number, r1: number, c2: number, r2: number): number {
 
 /**
  * Least-steps A* path of flat cell indices from start to goal (inclusive), or
- * `null` if unreachable. Both endpoints must be walkable. Ties are broken toward
- * the lower flat index so the path is reproducible.
+ * `null` if unreachable. The start need not be walkable, so that a hero on whose cell
+ * something was built can walk out. Ties are broken toward the lower flat index so
+ * the path is reproducible.
  */
 export function findPath(
   state: FortressState,
@@ -60,7 +61,6 @@ export function findPath(
   goalCol: number,
   goalRow: number
 ): number[] | null {
-  if (!isWalkable(state, terrain, startCol, startRow)) return null;
   if (!isWalkable(state, terrain, goalCol, goalRow)) return null;
 
   const cols = state.cols;
