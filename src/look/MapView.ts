@@ -328,7 +328,8 @@ export class MapView {
     // Palette colours go to the screen as they are.
     this.renderer.outputColorSpace = 'srgb-linear';
     this.renderer.setPixelRatio(DOTS);
-    this.renderer.setClearColor(new Color().setHex(parseInt(PALETTE.haze.slice(1), 16), ''));
+    // Not setClearColor: three.js forgets that one when it gets a lost context back.
+    this.scene.background = new Color().setHex(parseInt(PALETTE.haze.slice(1), 16), '');
     this.canvas = this.renderer.domElement;
     this.canvas.style.imageRendering = 'pixelated';
 
