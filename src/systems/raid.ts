@@ -334,9 +334,18 @@ function walk(
   return spare;
 }
 
+/** The columns (or rows) a line between two cells passes on its way. */
+function between(a: number, b: number): number[] {
+  if (a === b) return [a];
+  const [low, high] = [Math.min(a, b), Math.max(a, b)];
+  // One apart, as the knight moves in chess: the line between passes both.
+  return high - low === 1 ? [low, high] : [low + 1];
+}
+
 /**
- * Whether a finished wall or gate stands between two cells exactly two apart,
- * touching both, so that a hero on one strikes over it at a raider on the other.
+ * Whether a finished wall or gate stands between two cells exactly two apart, so
+ * that a hero on one strikes over it at a raider on the other. A wall that merely
+ * touches both, beside open ground between them, does not count.
  */
 function canStrikeOver(
   state: FortressState,
@@ -344,8 +353,8 @@ function canStrikeOver(
   b: { col: number; row: number }
 ): boolean {
   if (Math.max(Math.abs(a.col - b.col), Math.abs(a.row - b.row)) !== 2) return false;
-  for (let row = Math.max(a.row, b.row) - 1; row <= Math.min(a.row, b.row) + 1; row++) {
-    for (let col = Math.max(a.col, b.col) - 1; col <= Math.min(a.col, b.col) + 1; col++) {
+  for (const row of between(a.row, b.row)) {
+    for (const col of between(a.col, b.col)) {
       const cell = getCell(state, col, row);
       if (cell && cell.build === undefined && getStructure(cell.structureId)?.strikeOver) {
         return true;
