@@ -4,7 +4,6 @@ import { BootScene } from './scenes/Boot';
 import { PreloadScene } from './scenes/Preload';
 import { MainMenuScene } from './scenes/MainMenu';
 import { FortressScene } from './scenes/Fortress';
-import { DungeonScene } from './scenes/Dungeon';
 import { ResultsScene } from './scenes/Results';
 
 const config: Phaser.Types.Core.GameConfig = {
@@ -21,7 +20,7 @@ const config: Phaser.Types.Core.GameConfig = {
   },
   // Pixel-art friendly defaults; flip to false later if using smooth art.
   pixelArt: false,
-  scene: [BootScene, PreloadScene, MainMenuScene, FortressScene, DungeonScene, ResultsScene],
+  scene: [BootScene, PreloadScene, MainMenuScene, FortressScene, ResultsScene],
 };
 
 // Boot only when the real mount point exists. This keeps unit tests safe: they
