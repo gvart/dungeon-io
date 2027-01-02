@@ -306,6 +306,49 @@ describe('raid in the Fortress scene', () => {
     expect(drawn()).toBe(0);
   }, 20000);
 
+  it('shows in the hero panel what the hero can really be told during a run', async () => {
+    interface Shown {
+      enabled: boolean;
+      subText: { text: string };
+    }
+    const scene = await boot(true);
+    const { heroPanel, selectHero } = game.scene.getScene('Fortress') as unknown as {
+      heroPanel: {
+        armed: string | null;
+        taskText: { text: string };
+        sendAwayChip: Shown;
+        commandChips: Map<string, Shown>;
+      };
+      selectHero(hero: unknown): void;
+    };
+    const select = (hero: unknown) => selectHero.call(game.scene.getScene('Fortress'), hero);
+    const usable = () => [...heroPanel.commandChips].filter(([, c]) => c.enabled).map(([id]) => id);
+    const sendAway = () => [heroPanel.sendAwayChip.enabled, heroPanel.sendAwayChip.subText.text];
+    const all = ['move', 'guard', 'assist', 'gather'];
+    const [hero, friend] = scene.heroWorld.heroes;
+
+    select(hero);
+    expect([usable(), sendAway()]).toEqual([all, [true, '']]);
+    scene.beginRaid();
+    expect([usable(), sendAway()]).toEqual([
+      ['move', 'guard'],
+      [false, 'not in a run'],
+    ]);
+
+    // The hero falls with the panel open and an order armed.
+    heroPanel.armed = 'guard';
+    scene.raid!.fighters.find((f) => f.hero === hero)!.hp = 0;
+    play(scene, 200);
+    expect([usable(), heroPanel.armed]).toEqual([[], null]);
+    expect(heroPanel.taskText.text).toContain('Fallen');
+
+    winWave(scene);
+    expect([usable(), sendAway()]).toEqual([[], [false, 'not in a run']]);
+    select(friend);
+    expect([usable(), sendAway()]).toEqual([all, [false, 'not in a run']]);
+    expect(heroPanel.taskText.text).toContain('Task');
+  }, 20000);
+
   it('pays for calling the next wave early', async () => {
     const scene = await boot(true);
     scene.beginRaid();
