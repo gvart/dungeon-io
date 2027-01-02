@@ -1,6 +1,9 @@
 import Phaser from 'phaser';
 import { COLORS, FONT_FAMILY, HEX, TEX } from '../../ui/theme';
+import { MORALE } from '../../data/morale';
 import type { Hero } from '../../systems/hero';
+import { isStanding, isWavering } from '../../systems/morale';
+import type { Fighter } from '../../systems/raid';
 import type { TaskKind } from '../../systems/task';
 import { HealthBar } from './HealthBar';
 
@@ -41,6 +44,9 @@ export class HeroSprite extends Phaser.GameObjects.Container {
   private hop?: Phaser.Tweens.Tween;
   readonly heroId: string;
   private readonly health: HealthBar;
+  private readonly morale: HealthBar;
+  /** Warns that the hero is about to flee, or does. */
+  private readonly warning: Phaser.GameObjects.Text;
   private lastX = 0;
   private moving = false;
 
@@ -90,7 +96,18 @@ export class HeroSprite extends Phaser.GameObjects.Container {
     this.add(this.glyph);
 
     this.health = new HealthBar(scene, -radius - 14, HEX.heroHealth).setVisible(false);
-    this.add(this.health);
+    this.morale = new HealthBar(scene, -radius - 5, HEX.heroMorale, 3).setVisible(false);
+    this.warning = scene.add
+      .text(radius + 8, -radius - 10, '!', {
+        fontFamily: FONT_FAMILY,
+        fontSize: '30px',
+        color: COLORS.danger,
+        stroke: COLORS.bg,
+        strokeThickness: 6,
+      })
+      .setOrigin(0.5)
+      .setVisible(false);
+    this.add([this.morale, this.health, this.warning]);
 
     this.setDepth(15);
     scene.add.existing(this);
@@ -111,11 +128,13 @@ export class HeroSprite extends Phaser.GameObjects.Container {
     });
   }
 
-  /** Show health during a raid (0 = fallen), or `null` outside of one. */
-  setHealth(share: number | null): void {
-    const fallen = share === 0;
-    this.health.setVisible(share !== null && !fallen);
-    if (share !== null) this.health.setShare(share);
+  /** Show how the hero is doing in a run. Who has fled is not on the map any more. */
+  setCondition(f: Fighter): void {
+    const fallen = f.hp <= 0;
+    this.health.setVisible(!fallen).setShare(f.hp / f.maxHp);
+    this.morale.setVisible(!fallen).setShare(f.morale / MORALE.max);
+    this.warning.setVisible(isWavering(f) || (isStanding(f) && f.fleeing));
+    this.setVisible(!f.fled);
     this.setAlpha(fallen ? 0.45 : 1);
     this.pawn?.setAngle(fallen ? 90 : 0);
   }

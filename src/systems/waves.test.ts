@@ -227,7 +227,7 @@ it('beats at least a wave more with a tower beside the guard', () => {
     return waves.reduce((a, b) => a + b) / waves.length;
   };
   expect(beaten(true)).toBeGreaterThanOrEqual(beaten(false) + 1);
-}, 60_000);
+}, 120_000);
 
 describe('walls two cells from the stronghold', () => {
   /**

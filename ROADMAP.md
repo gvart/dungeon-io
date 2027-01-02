@@ -90,7 +90,7 @@ reload, and everything persists.
 
 ---
 
-## Phase 4 — Raid combat loop (semi-auto) — all but morale
+## Phase 4 — Raid combat loop (semi-auto) ✅ DONE
 
 **Goal:** the heart of the game — a single raid wave attacking the fortress.
 
@@ -108,8 +108,8 @@ swing the outcome, and it resolves to win or loss (occupation).
 
 > Built: raiders, heroes who fight by themselves, Volley and Rally, win, occupation and
 > withdrawal, guards who shoot beside towers, blows over walls, lasting damage and repair
-> (`src/systems/raid.ts`). Still to come: morale and desertion, skills of the heroes
-> themselves.
+> (`src/systems/raid.ts`), morale and fleeing (`src/systems/morale.ts`). Skills of the
+> heroes themselves are still to come.
 
 ---
 

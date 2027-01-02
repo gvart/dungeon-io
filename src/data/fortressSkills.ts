@@ -9,8 +9,8 @@
 export type FortressSkillEffect =
   /** Hits every raider within `range` cells of the stronghold. */
   | { kind: 'strike'; range: number; damage: number }
-  /** Gives every standing hero back a share of full health. */
-  | { kind: 'heal'; share: number };
+  /** Gives every standing hero back a share of full health, and morale. */
+  | { kind: 'heal'; share: number; morale: number };
 
 export interface FortressSkillDef {
   /** Stable id, also the key in {@link FORTRESS_SKILLS}. */
@@ -35,10 +35,10 @@ export const FORTRESS_SKILLS: Record<string, FortressSkillDef> = {
   rally: {
     id: 'rally',
     name: 'Rally',
-    refusal: 'Nobody is hurt',
+    refusal: 'Nobody is hurt or afraid',
     refusalAllDown: 'Nobody is standing',
     cooldownMs: 30_000,
-    effect: { kind: 'heal', share: 0.3 },
+    effect: { kind: 'heal', share: 0.3, morale: 25 },
   },
 };
 

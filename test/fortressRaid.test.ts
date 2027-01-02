@@ -362,6 +362,15 @@ describe('raid in the Fortress scene', () => {
     expect([usable(), heroPanel.armed]).toEqual([[], null]);
     expect(heroPanel.taskText.text).toContain('Fallen');
 
+    // Another loses heart: no orders, but Rally may still bring them back.
+    const runner = scene.raid!.fighters.find((f) => f.hero === friend)!;
+    select(friend);
+    runner.fleeing = true;
+    play(scene, 200);
+    expect([usable(), heroPanel.taskText.text]).toEqual([[], expect.stringContaining('Rally')]);
+    runner.fleeing = false;
+    select(hero);
+
     winWave(scene);
     expect([usable(), sendAway()]).toEqual([[], [false, 'not in a run']]);
     select(friend);

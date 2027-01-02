@@ -340,7 +340,7 @@ export class FortressScene extends BaseScene {
       const result = tickWorld({
         state: this.state,
         terrain: this.terrain,
-        heroes: inRun ? heroes.filter((h) => !this.raid.hasFallen(h)) : heroes,
+        heroes: inRun ? heroes.filter((h) => !this.raid.isOut(h)) : heroes,
         nodes: this.heroWorld.nodes,
         dtMs: STEP_MS,
       });
@@ -408,6 +408,7 @@ export class FortressScene extends BaseScene {
     let best: Hero | null = null;
     let bestDist = HERO_PICK_RADIUS;
     for (const hero of this.heroWorld.heroes) {
+      if (!this.heroSprites.get(hero.id)?.visible) continue; // fled
       const { x, y } = this.heroRenderPos(hero);
       const d = Phaser.Math.Distance.Between(wx, wy, x, y);
       if (d <= bestDist) {
@@ -447,9 +448,8 @@ export class FortressScene extends BaseScene {
     const hero = this.selectedHero();
     if (!hero) return;
     const last = this.heroWorld.heroes.length === 1 ? 'last hero' : null;
-    const fallen = this.raid.hasFallen(hero);
     this.heroPanel.setDuty({
-      fallen,
+      noOrders: this.raid.noOrdersReason(hero),
       canWork: !this.raid.isFighting(),
       staysBecause: this.raid.isActive() ? 'not in a run' : last,
     });
@@ -466,10 +466,10 @@ export class FortressScene extends BaseScene {
     if (!hero) return;
     let ok = false;
     if (
-      this.raid.hasFallen(hero) ||
+      this.raid.noOrdersReason(hero) !== null ||
       (this.raid.isFighting() && (cmd === 'assist' || cmd === 'gather'))
     ) {
-      // Nobody works during a fight, and the fallen take no orders.
+      // Nobody works during a fight, and who has fallen or runs takes no orders.
     } else if (cmd === 'move') {
       ok = commandMove(this.state, this.terrain, hero, col, row);
     } else if (cmd === 'guard') {
@@ -675,7 +675,7 @@ export class FortressScene extends BaseScene {
 
   /** Whoever stands where something was just built steps aside. */
   private makeRoom(col: number, row: number): void {
-    const heroes = this.heroWorld.heroes.filter((h) => !this.raid.hasFallen(h));
+    const heroes = this.heroWorld.heroes.filter((h) => !this.raid.isOut(h));
     stepAside(this.state, this.terrain, heroes, col, row);
     saveHeroes(this.heroWorld);
   }
