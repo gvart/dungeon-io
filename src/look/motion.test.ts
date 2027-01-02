@@ -47,4 +47,10 @@ describe('inRanks', () => {
   it('leaves everybody on a cell of their own in its middle', () => {
     for (const off of inRanks([trail, trail.slice(0, 3)])) expect(Math.hypot(off.x, off.z)).toBe(0);
   });
+  it('sets two who never walked beside each other, so that none covers the other', () => {
+    const stood = [{ x: 4.5, z: 4.5 }];
+    const [a, b] = inRanks([stood, stood]);
+    expect(Math.abs(a.x - b.x)).toBeGreaterThan(0.5);
+    expect(a.z).toBeCloseTo(b.z);
+  });
 });

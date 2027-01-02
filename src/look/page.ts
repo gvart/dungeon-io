@@ -144,7 +144,7 @@ class StyleTest implements HudPort {
     for (const f of this.fight.raid.fighters.filter(isHeroUp)) {
       const s = this.shown.get(f.hero.id);
       if (!s) continue;
-      const p = this.view.screenAt(s.to.x, 0.5, s.to.z);
+      const p = this.view.screenAt(s.to.x + s.off.x, 0.5, s.to.z + s.off.z);
       const apart = Math.hypot(p.x - x, p.y - y);
       if (apart < nearest) [best, nearest] = [f, apart];
     }
@@ -253,13 +253,17 @@ class StyleTest implements HudPort {
       if (r.hp > 0)
         note(r.id, placeOf(r, r.step, state.cols), r.cooldownMs, r.def.attackIntervalMs);
     }
-    this.spreadRaiders();
+    this.spreadOut();
   }
 
-  /** Raiders who share a cell stand beside each other. */
-  private spreadRaiders(): void {
-    const up = this.fight.raid.raiders.filter((r) => r.hp > 0).map((r) => this.shown.get(r.id)!);
-    inRanks(up.map((s) => s.trail)).forEach((off, i) => (up[i].offGoal = off));
+  /** Raiders who share a cell stand beside each other, and so do heroes. */
+  private spreadOut(): void {
+    const { raid } = this.fight;
+    const ours = raid.fighters.filter(isHeroUp).map((f) => this.shown.get(f.hero.id)!);
+    const theirs = raid.raiders.filter((r) => r.hp > 0).map((r) => this.shown.get(r.id)!);
+    for (const side of [ours, theirs]) {
+      inRanks(side.map((s) => s.trail)).forEach((off, i) => (side[i].offGoal = off));
+    }
   }
 
   private react(events: readonly RaidEvent[]): void {
@@ -286,12 +290,15 @@ class StyleTest implements HudPort {
         const s = this.shown.get(event.heroId);
         if (s) {
           const { amount } = event;
-          this.number(s.to, {
-            key: `heal ${event.heroId}`,
-            amount,
-            before: '+',
-            colour: 'heal',
-          });
+          this.number(
+            { x: s.to.x + s.off.x, z: s.to.z + s.off.z },
+            {
+              key: `heal ${event.heroId}`,
+              amount,
+              before: '+',
+              colour: 'heal',
+            }
+          );
         }
       }
     }
