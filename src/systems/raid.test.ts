@@ -297,6 +297,27 @@ describe('heroes', () => {
     expect(met).toBe(true);
   });
 
+  it('go to help a friend under attack within 6 cells, unless they are on guard', () => {
+    /** Whether a hero at the stronghold sets out for a raider beside a friend. */
+    const comes = (apart: number, { guards = false, friendFell = false } = {}): boolean => {
+      const { state, terrain } = field();
+      const own = hero('own', HOLD.col, HOLD.row - 1);
+      const at = { col: own.col, row: own.row - apart };
+      const friend = hero('friend', at.col, at.row - 1);
+      commandGuard(state, terrain, friend, friend.col, friend.row);
+      if (guards) commandGuard(state, terrain, own, own.col, own.row);
+      const raid = startRaid(state, terrain, [own, friend], 1, band(1))!;
+      if (friendFell) raid.fighters[1].hp = 0;
+      Object.assign(raid.raiders[0], at);
+      tickRaid(raid, state, terrain, TICK);
+      return raid.fighters[0].step !== null;
+    };
+    expect(comes(RAID_RULES.helpRange)).toBe(true);
+    expect(comes(RAID_RULES.helpRange + 1)).toBe(false);
+    expect(comes(RAID_RULES.helpRange, { guards: true })).toBe(false);
+    expect(comes(RAID_RULES.helpRange, { friendFell: true })).toBe(false);
+  });
+
   it('on guard stay at the post until a raider is near', () => {
     const { state, terrain } = field();
     const guard = hero('a', HOLD.col, HOLD.row - 1);

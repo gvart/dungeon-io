@@ -18,9 +18,10 @@
  *   still standing, in the same manner but never through the stronghold. With no
  *   hero in reach they go back and hold the stronghold.
  * - Heroes drop their work and gather at the stronghold. They go for the nearest
- *   raider who has come close to it or is breaking a structure. Guards only go
- *   for raiders near their post, until a raider is at the stronghold. A hero told
- *   to move walks there first, and waits there instead of at the stronghold.
+ *   raider who has come close to it, is breaking a structure, or is beside a friend
+ *   not far from them. Guards only go for raiders near their post, until a raider
+ *   is at the stronghold. A hero told to move walks there first, and waits there
+ *   instead of at the stronghold.
  * - A guard whose post is beside a finished tower goes there and stays, and shoots
  *   the nearest raider in range.
  * - Heroes strike over a finished wall or gate at a raider on its other side, and
@@ -359,8 +360,12 @@ function nextCell(
       candidates = candidates.filter((r) => cellsApart(r, post) <= RAID_RULES.guardRange);
     }
   } else {
+    const friends = raid.fighters.filter((f) => f.hp > 0 && f.hero !== hero);
     candidates = candidates.filter(
-      (r) => r.breaking || cellsApart(r, hold) <= RAID_RULES.defendRange
+      (r) =>
+        r.breaking ||
+        cellsApart(r, hold) <= RAID_RULES.defendRange ||
+        (cellsApart(r, hero) <= RAID_RULES.helpRange && friends.some((f) => isBeside(f.hero, r)))
     );
   }
   candidates.sort((a, b) => cellsApart(a, hero) - cellsApart(b, hero));
