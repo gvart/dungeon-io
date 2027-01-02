@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { GAME_WIDTH } from '../dimensions';
+import { GAME_HEIGHT, GAME_WIDTH } from '../dimensions';
 import { RAID_RULES } from '../data/enemies';
 import type { FortressSkillEffect } from '../data/fortressSkills';
 import { MORALE } from '../data/morale';
@@ -13,7 +13,13 @@ import type {
 } from '../scenes/fortress/MapStage';
 import { fighterOf, spotOf } from '../scenes/fortress/spots';
 import { STEP_MS } from '../scenes/fortress/simStep';
-import { inBounds, isCleared, structureBuildProgress, structureHealth } from '../systems/grid';
+import {
+  inBounds,
+  isCellBuildable,
+  isCleared,
+  structureBuildProgress,
+  structureHealth,
+} from '../systems/grid';
 import type { Hero } from '../systems/hero';
 import { isStanding, isWavering } from '../systems/morale';
 import { isWalkable } from '../systems/pathfind';
@@ -97,8 +103,16 @@ export class LookStage implements MapStage {
     const scale = this.cssPerUnit();
     this.view.canvas.style.left = `${over.offsetLeft}px`;
     this.view.canvas.style.top = `${over.offsetTop}px`;
-    this.view.resize(over.clientWidth || GAME_WIDTH, over.clientHeight || GAME_WIDTH);
+    this.view.resize(over.clientWidth || GAME_WIDTH, over.clientHeight || GAME_HEIGHT);
     this.view.leaveRoom(insets.top * scale, insets.bottom * scale);
+  }
+
+  leaveRoom(panelTop: number | null, dtMs: number): void {
+    const { insets } = this.parts;
+    const scale = this.cssPerUnit();
+    const bottom = panelTop === null ? insets.bottom : GAME_HEIGHT - panelTop;
+    const share = 1 - Math.exp(-dtMs / GLIDE_MS);
+    this.view.leaveRoom(insets.top * scale, bottom * scale, share);
   }
 
   private stronghold(): Point | null {
@@ -185,9 +199,10 @@ export class LookStage implements MapStage {
     };
     state.cells.forEach((_, cell) => {
       const [col, row] = [cell % cols, Math.floor(cell / cols)];
-      if (!isWalkable(state, terrain, col, row)) return;
-      if (this.grid && !state.cells[cell]) put(cell, 'free');
-      if (this.posts && arrowRangeAt(state, col, row) > 0) put(cell, 'post');
+      const isFree = !state.cells[cell] && isCellBuildable(state, terrain, col, row);
+      if (this.grid && isFree) put(cell, 'free');
+      if (!this.posts || !isWalkable(state, terrain, col, row)) return;
+      if (arrowRangeAt(state, col, row) > 0) put(cell, 'post');
     });
     if (this.way) {
       const route = raidRoute(state, terrain);

@@ -61,6 +61,11 @@ export interface MapStage {
   pan(from: ScreenPoint, to: ScreenPoint): void;
   /** Zoom by a factor; what is at the point stays there. */
   zoomBy(factor: number, x: number, y: number): void;
+  /**
+   * Make room for an open panel that begins at this height, so that what it covers
+   * can be brought out from under it; `null` for none. Every frame.
+   */
+  leaveRoom?(panelTop: number | null, dtMs: number): void;
   /** Glide to the middle of these, or to the stronghold if there are none. Every frame. */
   glideTo(spots: readonly Spot[], dtMs: number): void;
 

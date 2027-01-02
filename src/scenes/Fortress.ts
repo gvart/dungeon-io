@@ -190,6 +190,7 @@ export class FortressScene extends BaseScene {
   update(_t: number, dt: number): void {
     if (!this.heroWorld) return;
     if (this.raid.isActive()) this.raid.update(dt);
+    this.map.leaveRoom?.(this.panelTop(), dt);
     this.map.syncMarks(this.heroPanel.armedCommand() === 'guard');
     if (this.raid.isFighting()) {
       this.acc = 0; // the world stands still meanwhile
@@ -512,6 +513,11 @@ export class FortressScene extends BaseScene {
   }
 
   // --- Taps on the map ----------------------------------------------------
+
+  private panelTop(): number | null {
+    if (this.buildPanel.isOpen()) return PANEL_TOP;
+    return this.heroPanel.isOpen() ? HERO_PANEL_TOP : null;
+  }
 
   private isPointerOverUI(p: Phaser.Input.Pointer): boolean {
     if (p.y < HEADER_BOTTOM || p.y > FOOTER_TOP) return true;
