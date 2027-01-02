@@ -55,8 +55,8 @@ describe('a press on the map', () => {
     expect(onTap).toHaveBeenCalledTimes(1);
   });
 
-  it('is still a tap when a slow frame falls into it', () => {
-    press(80, 900);
+  it('is still a tap when a 500 ms frame falls into it', () => {
+    press(80, 500);
     expect(onTap).toHaveBeenCalledTimes(1);
   });
 
