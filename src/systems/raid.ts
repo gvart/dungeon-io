@@ -31,12 +31,12 @@
 import { ENEMIES, type EnemyDef, FIRST_RAID, RAID_RULES, type RaidGroup } from '../data/enemies';
 import { FORTRESS_SKILLS, type FortressSkillDef } from '../data/fortressSkills';
 import { getStructure, STRONGHOLD_ID } from '../data/structures';
-import { damageStructure, type FortressState, getCell, inBounds, indexOf, isCleared } from './grid';
+import { damageStructure, type FortressState, getCell, inBounds, indexOf } from './grid';
 import { grantExp, type Hero, heroStats, idleTask } from './hero';
-import { findPath, isWalkable } from './pathfind';
+import { findPath, isOpenGround, isWalkable } from './pathfind';
 import { mulberry32 } from './rng';
 import { rehydratePath, tickWorld } from './task';
-import { isClearable, terrainAt, type TerrainType } from './terrain';
+import type { TerrainType } from './terrain';
 
 /** A step from the current cell to the next one. */
 interface Step {
@@ -126,17 +126,12 @@ function neighborCells(state: FortressState, cell: number): number[] {
   return cells;
 }
 
-/** Ground a raider can use, whatever structure stands on it. */
-function isOpenGround(
+/** Asks of a cell whether raiders can walk there, whatever structure stands on it. */
+function isGround(
   state: FortressState,
-  terrain: readonly TerrainType[],
-  cell: number
-): boolean {
-  const col = cell % state.cols;
-  const row = Math.floor(cell / state.cols);
-  const type = terrainAt(terrain, state.cols, col, row);
-  if (type === 'water') return false;
-  return !isClearable(type) || isCleared(state, col, row);
+  terrain: readonly TerrainType[]
+): (cell: number) => boolean {
+  return (cell) => isOpenGround(state, terrain, cell % state.cols, Math.floor(cell / state.cols));
 }
 
 /** Flat index of the finished stronghold, or -1. */
@@ -183,7 +178,7 @@ function startCells(
   if (cells.length === 0) return [];
   const entry = cells.reduce((far, c) => (distance[c] > distance[far] ? c : far));
   if (distance[entry] < RAID_RULES.minApproach) return [];
-  const fromEntry = distancesFrom(state, [entry], (c) => isOpenGround(state, terrain, c));
+  const fromEntry = distancesFrom(state, [entry], isGround(state, terrain));
   return cells.sort((a, b) => fromEntry[a] - fromEntry[b] || a - b);
 }
 
@@ -191,7 +186,7 @@ function startCells(
 export function canStartRaid(state: FortressState, terrain: readonly TerrainType[]): boolean {
   const hold = strongholdCell(state);
   if (hold < 0) return false;
-  const distance = distancesFrom(state, [hold], (c) => isOpenGround(state, terrain, c));
+  const distance = distancesFrom(state, [hold], isGround(state, terrain));
   return startCells(state, terrain, distance).length > 0;
 }
 
@@ -205,7 +200,7 @@ export function startRaid(
 ): RaidState | null {
   const hold = strongholdCell(state);
   if (hold < 0) return null;
-  const distance = distancesFrom(state, [hold], (c) => isOpenGround(state, terrain, c));
+  const distance = distancesFrom(state, [hold], isGround(state, terrain));
   const starts = startCells(state, terrain, distance);
   if (starts.length === 0) return null;
 
@@ -519,7 +514,8 @@ function distancesToHeroes(
   const standing = raid.fighters.filter((f) => f.hp > 0);
   const cells = standing.map(({ hero }) => indexOf(state, hero.col, hero.row));
   const hold = raid.distance.indexOf(0);
-  return distancesFrom(state, cells, (c) => c !== hold && isOpenGround(state, terrain, c));
+  const ground = isGround(state, terrain);
+  return distancesFrom(state, cells, (c) => c !== hold && ground(c));
 }
 
 function tickRaider(
