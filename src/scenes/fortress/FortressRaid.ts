@@ -21,13 +21,16 @@ import {
 import { isBetterRun, loadBestRun, recordRun, type RunScore } from '../../systems/bestRun';
 import {
   callNextWave,
+  earlyBonus,
   giveUpRun,
   isBreak,
+  resumeRun,
   runFelled,
   type RunState,
   startRun,
   tickRun,
 } from '../../systems/waves';
+import { clearRun, loadRun, saveRun } from '../../systems/runSave';
 import { heroPlaces } from '../../systems/housing';
 import { randomSeed } from '../../systems/rng';
 import type { TerrainType } from '../../systems/terrain';
@@ -108,7 +111,8 @@ export interface RaidHost {
 /**
  * The raid side of the Fortress scene: runs the waves and the breaks between them,
  * draws raiders and blows, moves the camera with the fight and owns the raid part
- * of the HUD. Created anew with each visit to the scene. A run is never saved.
+ * of the HUD. Created anew with each visit to the scene. Each break is saved, so
+ * that a run survives a reload of the page; leaving the scene ends it.
  */
 export class FortressRaid {
   /** The run under way; once it is over the scene moves on to the results. */
@@ -203,6 +207,7 @@ export class FortressRaid {
   abandon(): void {
     const raid = this.run?.raid;
     if (raid && !raid.outcome) settleHeroes(raid, this.stage.state, this.stage.terrain);
+    if (this.run) clearRun();
   }
 
   /** How far a unit is drawn from its true place. */
@@ -243,6 +248,21 @@ export class FortressRaid {
     this.bestBefore = loadBestRun();
     this.acc = 0;
     this.showWave(run);
+  }
+
+  /** Go on with the run that a reload of the page interrupted, if there is one. */
+  resume(): void {
+    const saved = loadRun();
+    if (this.run || !saved) return;
+    const { state, terrain, heroes } = this.stage;
+    this.run = resumeRun(saved, state, terrain, heroes);
+    if (!this.run) {
+      clearRun();
+      return;
+    }
+    this.bestBefore = loadBestRun();
+    this.syncRaid(this.run.raid);
+    this.host.updateHud();
   }
 
   /** A tap on "Next wave now". */
@@ -327,11 +347,14 @@ export class FortressRaid {
     this.syncRaid(run.raid);
     if (run.beaten > 0) recordRun(this.score(run));
     this.host.onBreak();
+    saveRun(run);
   }
 
   private finish(run: RunState, gaveUp = false): void {
+    clearRun();
     const score = this.score(run);
-    const isBest = score.waves > 0 && (!this.bestBefore || isBetterRun(score, this.bestBefore));
+    // After a reload the record may be this very run's, so an equal one counts too.
+    const isBest = score.waves > 0 && (!this.bestBefore || !isBetterRun(this.bestBefore, score));
     if (isBest) recordRun(score);
     this.syncRaid(run.raid);
     // After giving up, the screen stays as it is while it fades out.
@@ -539,7 +562,8 @@ export class FortressRaid {
       return;
     }
     if (inBreak) {
-      this.hint.setText(`Now: +${WAVES.earlyBonus} resources`);
+      const bonus = earlyBonus(run);
+      this.hint.setText(bonus > 0 ? `Now: +${bonus} resources` : '');
       return;
     }
 
@@ -558,9 +582,11 @@ export class FortressRaid {
     const { run } = this;
     if (run && isBreak(run)) {
       const won = run.raid.outcome === 'won';
-      const last = won
-        ? `Wave ${run.wave} beaten: +${RAID_RULES.rewardResources} resources`
-        : `Wave ${run.wave} withdrew: no reward`;
+      const last = run.resumed
+        ? 'Your run goes on'
+        : won
+          ? `Wave ${run.wave} beaten: +${RAID_RULES.rewardResources} resources`
+          : `Wave ${run.wave} withdrew: no reward`;
       const next = `Wave ${run.wave + 1} in ${Math.ceil(run.breakLeftMs / 1000)}`;
       this.alert.setColor(COLORS.gold).setText(`${last}\n${next}`);
       return;
