@@ -3,7 +3,6 @@ import './phaserHeadless';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import Phaser from 'phaser';
 import { GAME_HEIGHT, GAME_WIDTH } from '../src/dimensions';
-import type { MapCamera } from '../src/scenes/fortress/MapCamera';
 import { MapInput } from '../src/scenes/fortress/MapInput';
 
 /** Presses on the map, with Phaser's real pointer and its touch times. */
@@ -27,8 +26,8 @@ beforeAll(async () => {
       },
     });
   });
-  const camera = { zoomBy: vi.fn(), panBy: vi.fn() } as unknown as MapCamera;
-  new MapInput(scene, camera, { isOverUi: () => false, onMapMoved: vi.fn(), onTap });
+  const map = { zoomBy: vi.fn(), pan: vi.fn() };
+  new MapInput(scene, map, { isOverUi: () => false, onMapMoved: vi.fn(), onTap });
 }, 15000);
 
 afterAll(() => game.destroy(true));

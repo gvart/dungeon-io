@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import type { MapCamera } from './MapCamera';
+import type { MapStage } from './MapStage';
 
 /** Movement past this (design px) turns a press into a pan, not a tap. */
 const DRAG_THRESHOLD = 12;
@@ -32,7 +32,7 @@ export class MapInput {
 
   constructor(
     private readonly scene: Phaser.Scene,
-    private readonly mapCam: MapCamera,
+    private readonly map: Pick<MapStage, 'pan' | 'zoomBy'>,
     private readonly host: MapInputHost
   ) {
     const { input } = scene;
@@ -42,7 +42,7 @@ export class MapInput {
     input.on('pointerup', (p: Phaser.Input.Pointer) => this.onPointerUp(p));
     input.on('wheel', (p: Phaser.Input.Pointer, _o: unknown, _dx: number, dy: number) => {
       this.host.onMapMoved();
-      this.mapCam.zoomBy(dy > 0 ? 0.9 : 1.1, p.x, p.y);
+      this.map.zoomBy(dy > 0 ? 0.9 : 1.1, p.x, p.y);
     });
   }
 
@@ -81,7 +81,7 @@ export class MapInput {
       if (this.pinchPrevDist > 0) {
         const midX = (this.scene.input.pointer1.x + this.scene.input.pointer2.x) / 2;
         const midY = (this.scene.input.pointer1.y + this.scene.input.pointer2.y) / 2;
-        this.mapCam.zoomBy(d / this.pinchPrevDist, midX, midY);
+        this.map.zoomBy(d / this.pinchPrevDist, midX, midY);
       }
       this.pinchPrevDist = d;
       return;
@@ -94,7 +94,7 @@ export class MapInput {
       }
     }
     if (this.gesture === 'pan') {
-      this.mapCam.panBy(p.x - p.prevPosition.x, p.y - p.prevPosition.y);
+      this.map.pan(p.prevPosition, p);
     }
   }
 

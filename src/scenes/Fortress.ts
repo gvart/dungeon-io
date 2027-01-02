@@ -5,16 +5,12 @@ import { makeButton } from '../ui/Button';
 import { BuildPanel, type BuildSelection, PANEL_TOP } from '../ui/BuildPanel';
 import { HeroPanel, HERO_PANEL_TOP, type HeroCommand } from '../ui/HeroPanel';
 import { ArrivalPrompt, ARRIVAL_TOP, ARRIVAL_BOTTOM } from '../ui/ArrivalPrompt';
-import { getStructure } from '../data/structures';
 import {
   clearObstacle,
   type FortressState,
-  getCell,
-  inBounds,
   levelUp,
   placeStructure,
   removeStructure,
-  structureBuildProgress,
 } from '../systems/grid';
 import { generateTerrain, isClearable, terrainAt, type TerrainType } from '../systems/terrain';
 import { loadOrCreateFortress, saveFortress } from '../systems/save';
@@ -40,15 +36,11 @@ import {
 import { type HeroWorld, loadHeroes, saveHeroes } from '../systems/heroSave';
 import { hasHeroPlace, noPlaceReason, sendAway } from '../systems/housing';
 import { isShutIn, startCell } from '../systems/startCell';
-import { TerrainRenderer } from './fortress/TerrainRenderer';
-import { MapCamera } from './fortress/MapCamera';
-import { HeroSprite } from './fortress/HeroSprite';
-import { StructureMarks } from './fortress/StructureMarks';
-import { CELL, cellCenter, PAWN_RADIUS, stepPos } from './fortress/cells';
 import { FortressRaid } from './fortress/FortressRaid';
+import type { MapFigures, MapStage } from './fortress/MapStage';
+import { PhaserStage } from './fortress/PhaserStage';
 import { MapInput } from './fortress/MapInput';
 import { MAX_STEPS_PER_FRAME, STEP_MS } from './fortress/simStep';
-import { HeroAppearances } from './fortress/heroAppearance';
 import { BaseScene } from './BaseScene';
 
 /** UI bands (design px): taps here are UI, never map taps. */
@@ -59,8 +51,6 @@ const FOOTER_TOP = GAME_HEIGHT - 200;
 const MAP_INSETS = { top: HEADER_BOTTOM + 24, bottom: GAME_HEIGHT - FOOTER_TOP };
 /** Resources auto-saved at most this often (sim ms) while heroes work. */
 const SAVE_INTERVAL_MS = 4000;
-/** Tap-pick radius (world px) for selecting a pawn — forgiving for touch. */
-const HERO_PICK_RADIUS = 36;
 
 /**
  * Fortress build mode. A large, procedurally-generated terrain map the player
@@ -73,30 +63,15 @@ export class FortressScene extends BaseScene {
   private terrain!: TerrainType[];
   private selection: BuildSelection = { mode: 'none' };
 
-  private mapLayer!: Phaser.GameObjects.Container;
-  /** Parts of the map layer, from below: structures, raiders, heroes. */
-  private structLayer!: Phaser.GameObjects.Container;
-  private raiderLayer!: Phaser.GameObjects.Container;
-  private heroLayer!: Phaser.GameObjects.Container;
+  /** Everything on the map is drawn here, and nowhere else. */
+  private map!: MapStage;
   private uiLayer!: Phaser.GameObjects.Container;
   private uiCamera!: Phaser.Cameras.Scene2D.Camera;
-  private terrainView!: TerrainRenderer;
-  private mapCam!: MapCamera;
-
-  private structGfx!: Phaser.GameObjects.Graphics;
-  private gridGfx!: Phaser.GameObjects.Graphics;
-  private marks!: StructureMarks;
-  private sprites: Phaser.GameObjects.Image[] = [];
-  private labels: Phaser.GameObjects.Text[] = [];
-
   private buildPanel!: BuildPanel;
   private hudText!: Phaser.GameObjects.Text;
 
   // Hero/garrison layer.
   private heroWorld!: HeroWorld;
-  private heroSprites = new Map<string, HeroSprite>();
-  /** Hands each hero a unique character tile from the spritesheet. */
-  private readonly heroAppearance = new HeroAppearances();
   private heroPanel!: HeroPanel;
   private arrivalPrompt!: ArrivalPrompt;
   private raid!: FortressRaid;
@@ -118,43 +93,16 @@ export class FortressScene extends BaseScene {
     this.state = loadOrCreateFortress();
     this.terrain = generateTerrain(this.state.seed, this.state.cols, this.state.rows);
 
-    // Layers: map (pannable) and UI (fixed). Gate each by camera so neither
-    // double-renders. Setting cameraFilter on the root containers gates the
-    // whole subtree, including children added later (sprites, flashes, panel).
-    this.mapLayer = this.add.container(0, 0);
-    this.uiLayer = this.add.container(0, 0);
+    // Map (pannable) and UI (fixed) each have a camera of their own, and a filter on
+    // the root container keeps either from drawing the other.
     this.uiCamera = this.cameras.add(0, 0, this.scale.width, this.scale.height);
-    this.mapLayer.cameraFilter |= this.uiCamera.id;
-    this.uiLayer.cameraFilter |= this.cameras.main.id;
-
     this.extraCameras.push(this.uiCamera);
     this.enter();
-    this.cameras.main.setBackgroundColor(HEX.outland);
-
-    const mapW = this.state.cols * CELL;
-    const mapH = this.state.rows * CELL;
-
-    this.terrainView = new TerrainRenderer(
-      this,
-      this.mapLayer,
-      this.terrain,
-      this.state.cols,
-      this.state.rows,
-      CELL,
-      this.state.cleared
-    );
-
-    this.structGfx = this.add.graphics().setDepth(10);
-    this.structLayer = this.add.container(0, 0, [this.structGfx]);
-    this.marks = new StructureMarks(this, this.state, this.terrain);
-    this.mapLayer.add([this.structLayer, this.marks.root]);
-    this.gridGfx = this.add.graphics().setDepth(20).setVisible(false);
-    this.mapLayer.add(this.gridGfx);
-    this.drawGridLines(mapW, mapH);
-    this.redrawStructures();
+    this.map = new PhaserStage(this, this.state, this.terrain, this.uiCamera, MAP_INSETS);
+    this.uiLayer = this.add.container(0, 0);
+    this.uiLayer.cameraFilter |= this.cameras.main.id;
 
     this.initHeroWorld();
-    this.createHeroSprites();
 
     // Persist any unsaved drift (passive movement / gather / build progress) when
     // leaving the scene — discrete actions save immediately, this catches the rest.
@@ -163,8 +111,7 @@ export class FortressScene extends BaseScene {
       this.saveAll();
     });
 
-    this.mapCam = new MapCamera(this.cameras.main, mapW, mapH, MAP_INSETS);
-    this.mapInput = new MapInput(this, this.mapCam, {
+    this.mapInput = new MapInput(this, this.map, {
       isOverUi: (p) => this.isPointerOverUI(p),
       onMapMoved: () => this.raid.stopFollowing(),
       onTap: (p) => this.handleMapTap(p),
@@ -225,99 +172,9 @@ export class FortressScene extends BaseScene {
     return nodes;
   }
 
-  private createHeroSprites(): void {
-    this.raiderLayer = this.add.container(0, 0);
-    this.heroLayer = this.add.container(0, 0);
-    this.mapLayer.add([this.raiderLayer, this.heroLayer]);
-    for (const hero of this.heroWorld.heroes) {
-      const sprite = new HeroSprite(this, hero, PAWN_RADIUS, this.heroAppearance.frameFor(hero.id));
-      this.heroLayer.add(sprite);
-      this.heroSprites.set(hero.id, sprite);
-    }
-  }
-
-  // --- Rendering ----------------------------------------------------------
-
-  private drawGridLines(mapW: number, mapH: number): void {
-    this.gridGfx.clear();
-    this.gridGfx.lineStyle(1, HEX.gridLine, 0.5);
-    for (let c = 0; c <= this.state.cols; c++) {
-      this.gridGfx.lineBetween(c * CELL, 0, c * CELL, mapH);
-    }
-    for (let r = 0; r <= this.state.rows; r++) {
-      this.gridGfx.lineBetween(0, r * CELL, mapW, r * CELL);
-    }
-  }
-
   /** Number of fully-built structures (a build site completing changes this). */
   private countCompleted(): number {
     return this.state.cells.reduce((n, c) => (c && c.build === undefined ? n + 1 : n), 0);
-  }
-
-  private redrawStructures(): void {
-    this.structGfx.clear();
-    this.labels.forEach((t) => t.destroy());
-    this.labels = [];
-    this.sprites.forEach((s) => s.destroy());
-    this.sprites = [];
-
-    const pad = 5;
-    const size = CELL - pad * 2;
-    for (let row = 0; row < this.state.rows; row++) {
-      for (let col = 0; col < this.state.cols; col++) {
-        const cell = getCell(this.state, col, row);
-        if (!cell) continue;
-        const def = getStructure(cell.structureId);
-        if (!def) continue;
-        const { x, y } = cellCenter(col, row);
-        const isHold = def.category === 'stronghold';
-        // Construction sites render dimmed until complete.
-        const building = structureBuildProgress(cell) < 1;
-        const alpha = building ? 0.5 : 1;
-
-        if (def.texKey && this.textures.exists(def.texKey)) {
-          const sprite = this.add
-            .image(x, y, def.texKey)
-            .setOrigin(0.5)
-            .setDepth(10)
-            .setAlpha(alpha);
-          if (def.category === 'wall') {
-            sprite.setDisplaySize(CELL, CELL);
-          } else {
-            sprite.setScale(Math.min(size / sprite.width, size / sprite.height));
-          }
-          this.structLayer.add(sprite);
-          this.sprites.push(sprite);
-          continue;
-        }
-
-        this.structGfx.fillStyle(def.fillColor, (isHold ? 1 : 0.92) * alpha);
-        this.structGfx.lineStyle(isHold ? 3 : 2, isHold ? HEX.gold : HEX.panelBorder, 1);
-        this.structGfx.fillRoundedRect(x - size / 2, y - size / 2, size, size, 8);
-        this.structGfx.strokeRoundedRect(x - size / 2, y - size / 2, size, size, 8);
-
-        const label = this.add
-          .text(x, y, isHold ? 'HOLD' : def.name, {
-            fontFamily: FONT_FAMILY,
-            fontSize: '13px',
-            color: isHold ? COLORS.bg : COLORS.text,
-            fontStyle: isHold ? 'bold' : 'normal',
-          })
-          .setOrigin(0.5)
-          .setDepth(10);
-        this.structLayer.add(label);
-        this.labels.push(label);
-      }
-    }
-  }
-
-  private flashInvalid(col: number, row: number): void {
-    const { x, y } = cellCenter(col, row);
-    const g = this.add.graphics().setDepth(30);
-    this.mapLayer.add(g);
-    g.fillStyle(HEX.invalid, 0.5);
-    g.fillRoundedRect(x - CELL / 2 + 3, y - CELL / 2 + 3, CELL - 6, CELL - 6, 6);
-    this.tweens.add({ targets: g, alpha: 0, duration: 280, onComplete: () => g.destroy() });
   }
 
   // --- Simulation tick ----------------------------------------------------
@@ -325,7 +182,7 @@ export class FortressScene extends BaseScene {
   update(_t: number, dt: number): void {
     if (!this.heroWorld) return;
     if (this.raid.isActive()) this.raid.update(dt);
-    this.marks.sync(this.heroPanel.armedCommand() === 'guard');
+    this.map.syncMarks(this.heroPanel.armedCommand() === 'guard');
     if (this.raid.isFighting()) {
       this.acc = 0; // the world stands still meanwhile
       return;
@@ -346,7 +203,7 @@ export class FortressScene extends BaseScene {
         dtMs: STEP_MS,
       });
       for (const idx of result.depletedCells) {
-        this.terrainView.eraseCell(idx % this.state.cols, Math.floor(idx / this.state.cols));
+        this.map.clearGround(idx % this.state.cols, Math.floor(idx / this.state.cols));
       }
       if (!inRun) tickRecruit(this.heroWorld.recruit, this.state, this.simClock);
       steps++;
@@ -365,7 +222,7 @@ export class FortressScene extends BaseScene {
     const completed = this.countCompleted();
     if (completed !== this.completedCount) {
       this.completedCount = completed;
-      this.redrawStructures();
+      this.map.structuresChanged();
     }
 
     if (this.simClock - this.lastSaveClock >= SAVE_INTERVAL_MS) {
@@ -381,43 +238,18 @@ export class FortressScene extends BaseScene {
 
   // --- Heroes -------------------------------------------------------------
 
-  /** Pixel center of a pawn, interpolated along its path for smooth walking. */
-  private heroRenderPos(hero: Hero): { x: number; y: number } {
-    const { path, stepFrac } = hero.task;
-    const walking = path && path.length > 1 && stepFrac;
-    const step = this.raid.chaseStep(hero) ?? (walking ? { to: path[1], frac: stepFrac } : null);
-    const { x, y } = stepPos(this.state.cols, hero.col, hero.row, step);
-    const aside = this.raid.offset(hero.id);
-    return { x: x + aside.x, y: y + aside.y };
+  private figures(): MapFigures {
+    return {
+      heroes: this.heroWorld.heroes,
+      selectedId: this.selectedHeroId,
+      raid: this.raid.current(),
+      isFighting: this.raid.isFighting(),
+    };
   }
 
-  /** Position every pawn (interpolated along its path) and refresh selection. */
+  /** Show every hero where they are now, and which one is selected. */
   private syncHeroes(): void {
-    if (!this.raid.isFighting()) this.raid.spreadHeroes();
-    for (const hero of this.heroWorld.heroes) {
-      const sprite = this.heroSprites.get(hero.id);
-      if (!sprite) continue;
-      const { x, y } = this.heroRenderPos(hero);
-      sprite.sync(x, y, hero, hero.id === this.selectedHeroId);
-    }
-    // Whoever stands lower is in front, so that nobody covers the health bar of another.
-    this.heroLayer.sort('y');
-  }
-
-  /** Nearest pawn whose rendered position is within tap range of a world point. */
-  private heroAtPoint(wx: number, wy: number): Hero | null {
-    let best: Hero | null = null;
-    let bestDist = HERO_PICK_RADIUS;
-    for (const hero of this.heroWorld.heroes) {
-      if (!this.heroSprites.get(hero.id)?.visible) continue; // fled
-      const { x, y } = this.heroRenderPos(hero);
-      const d = Phaser.Math.Distance.Between(wx, wy, x, y);
-      if (d <= bestDist) {
-        bestDist = d;
-        best = hero;
-      }
-    }
-    return best;
+    this.map.syncHeroes(this.figures());
   }
 
   private refreshArrival(): void {
@@ -487,7 +319,7 @@ export class FortressScene extends BaseScene {
       this.syncHeroes();
       saveHeroes(this.heroWorld);
     } else {
-      this.flashInvalid(col, row);
+      this.map.refuse(col, row);
     }
   }
 
@@ -567,11 +399,8 @@ export class FortressScene extends BaseScene {
         state: this.state,
         terrain: this.terrain,
         heroes: this.heroWorld.heroes,
-        heroSprites: this.heroSprites,
-        mapLayer: this.mapLayer,
-        raiderLayer: this.raiderLayer,
+        map: this.map,
         uiLayer: this.uiLayer,
-        mapCam: this.mapCam,
         hudText: this.hudText,
         footer: { back, raid, build },
       },
@@ -595,9 +424,8 @@ export class FortressScene extends BaseScene {
           this.saveAll();
           this.goTo('Results', result);
         },
-        syncHeroes: () => this.syncHeroes(),
+        syncRaid: (raid) => this.map.syncRaid({ ...this.figures(), raid }),
         updateHud: () => this.updateHud(),
-        heroPos: (hero) => this.heroRenderPos(hero),
       }
     );
   }
@@ -606,7 +434,7 @@ export class FortressScene extends BaseScene {
     this.deselectHero();
     this.buildPanel.toggle();
     if (!this.buildPanel.isOpen()) this.selection = { mode: 'none' };
-    this.gridGfx.setVisible(this.buildPanel.isOpen());
+    this.map.showGrid(this.buildPanel.isOpen());
   }
 
   private handlePromote(): void {
@@ -625,9 +453,6 @@ export class FortressScene extends BaseScene {
     Object.assign(hero, startCell(this.state, this.terrain, this.heroWorld.heroes));
     this.heroWorld.heroes.push(hero);
     this.syncDuty();
-    const sprite = new HeroSprite(this, hero, PAWN_RADIUS, this.heroAppearance.frameFor(hero.id));
-    this.heroLayer.add(sprite);
-    this.heroSprites.set(hero.id, sprite);
     this.arrivalPrompt.hide();
     this.syncHeroes();
     saveHeroes(this.heroWorld);
@@ -636,9 +461,6 @@ export class FortressScene extends BaseScene {
   private handleSendAway(): void {
     const hero = this.selectedHero();
     if (!hero || this.raid.isActive() || !sendAway(this.heroWorld.heroes, hero.id)) return;
-    this.heroSprites.get(hero.id)?.destroy();
-    this.heroSprites.delete(hero.id);
-    this.heroAppearance.release(hero.id);
     this.deselectHero();
     this.refreshArrival();
     this.updateHud();
@@ -669,7 +491,7 @@ export class FortressScene extends BaseScene {
    * loop doesn't redraw again next tick.
    */
   private structuresChanged(): void {
-    this.redrawStructures();
+    this.map.structuresChanged();
     this.completedCount = this.countCompleted();
     saveFortress(this.state);
   }
@@ -693,10 +515,9 @@ export class FortressScene extends BaseScene {
   }
 
   private handleMapTap(p: Phaser.Input.Pointer): void {
-    const wp = this.cameras.main.getWorldPoint(p.x, p.y);
-    const col = Math.floor(wp.x / CELL);
-    const row = Math.floor(wp.y / CELL);
-    if (!inBounds(this.state, col, row)) return;
+    const cell = this.map.cellAt(p.x, p.y);
+    if (!cell) return;
+    const { col, row } = cell;
 
     // Build mode: a tool is armed in the build panel.
     if (this.selection.mode !== 'none') {
@@ -706,7 +527,7 @@ export class FortressScene extends BaseScene {
         if (changed) this.makeRoom(col, row);
       } else if (this.selection.mode === 'clear') {
         changed = clearObstacle(this.state, this.terrain, col, row);
-        if (changed) this.terrainView.eraseCell(col, row);
+        if (changed) this.map.clearGround(col, row);
       } else if (this.selection.mode === 'remove') {
         changed = removeStructure(this.state, col, row);
       }
@@ -714,7 +535,7 @@ export class FortressScene extends BaseScene {
         this.structuresChanged();
         this.updateHud();
       } else {
-        this.flashInvalid(col, row);
+        this.map.refuse(col, row);
       }
       return;
     }
@@ -722,15 +543,14 @@ export class FortressScene extends BaseScene {
     // While the build panel is open (no tool armed), leave the map alone.
     if (this.buildPanel.isOpen()) return;
 
-    // Hero mode: aim an armed command, else select/deselect a pawn. Selection
-    // hit-tests the pawn's rendered (interpolated) position, not just its cell,
-    // so a walking pawn is still tappable.
+    // Hero mode: aim an armed command, else select/deselect a pawn.
     const armed = this.heroPanel.armedCommand();
     if (armed && this.selectedHero()) {
       this.issueCommand(armed, col, row);
       return;
     }
-    const hero = this.heroAtPoint(wp.x, wp.y);
+    const heroId = this.map.heroAt(p.x, p.y);
+    const hero = this.heroWorld.heroes.find((h) => h.id === heroId);
     if (hero) this.selectHero(hero);
     else this.deselectHero();
   }

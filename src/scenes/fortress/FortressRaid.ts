@@ -10,10 +10,8 @@ import { inFight, isStanding } from '../../systems/morale';
 import {
   canStartRaid,
   castSkill,
-  type Fighter,
   occupationLeftMs,
   raidersLeft,
-  type RaidEvent,
   type RaidState,
   settleHeroes,
   skillCooldownMs,
@@ -37,13 +35,9 @@ import type { TerrainType } from '../../systems/terrain';
 import { type Button, makeButton } from '../../ui/Button';
 import { SkillBar } from '../../ui/SkillBar';
 import { COLORS, FONT, FONT_FAMILY } from '../../ui/theme';
-import { CELL, cellCenter, PAWN_RADIUS, type Point, stepPos } from './cells';
-import { FightEffects } from './FightEffects';
-import type { HeroSprite } from './HeroSprite';
-import type { MapCamera } from './MapCamera';
-import { RaiderSprite } from './RaiderSprite';
+import type { MapStage, ScreenPoint } from './MapStage';
 import { MAX_STEPS_PER_FRAME, STEP_MS } from './simStep';
-import { spreadApart } from './spreadApart';
+import { fighterOf, isOut, spotOf } from './spots';
 
 /** How long the camera shows the arriving raiders before it turns to the heroes. */
 const RAID_INTRO_MS = 2000;
@@ -80,12 +74,8 @@ export interface RaidStage {
   terrain: readonly TerrainType[];
   /** The live roster; recruits join it. */
   heroes: readonly Hero[];
-  heroSprites: ReadonlyMap<string, HeroSprite>;
-  mapLayer: Phaser.GameObjects.Container;
-  /** The part of the map layer under the heroes. */
-  raiderLayer: Phaser.GameObjects.Container;
+  map: MapStage;
   uiLayer: Phaser.GameObjects.Container;
-  mapCam: MapCamera;
   hudText: Phaser.GameObjects.Text;
   /** The ordinary footer, which the skills replace during a fight. */
   footer: { back: Button; raid: Button; build: Button };
@@ -102,15 +92,14 @@ export interface RaidHost {
   onBreak(): void;
   /** The fortress has fallen, or the player gave up. */
   onRunOver(result: RunResult): void;
-  syncHeroes(): void;
+  /** Draw everybody where they are now. */
+  syncRaid(raid: RaidState): void;
   updateHud(): void;
-  /** Where a hero is drawn. */
-  heroPos(hero: Hero): Point;
 }
 
 /**
  * The raid side of the Fortress scene: runs the waves and the breaks between them,
- * draws raiders and blows, moves the camera with the fight and owns the raid part
+ * tells the map what happens in the fight, moves the camera with the fight and owns the raid part
  * of the HUD. Created anew with each visit to the scene. Each break is saved, so
  * that a run survives a reload of the page; leaving the scene ends it.
  */
@@ -119,10 +108,6 @@ export class FortressRaid {
   private run: RunState | null = null;
   /** The best run before this one. */
   private bestBefore: RunScore | null = null;
-  /** How far each unit is drawn from its true place, so that none covers another. */
-  private offsets = new Map<string, Point>();
-  private readonly raiderSprites = new Map<string, RaiderSprite>();
-  private readonly effects: FightEffects;
   private readonly skillBar: SkillBar;
   private readonly hint: Phaser.GameObjects.Text;
   private readonly alert: Phaser.GameObjects.Text;
@@ -142,7 +127,6 @@ export class FortressRaid {
     private readonly host: RaidHost
   ) {
     const { scene, uiLayer } = stage;
-    this.effects = new FightEffects(scene, stage.mapLayer);
     this.skillBar = new SkillBar(scene, (id) => this.useSkill(id));
     const overMap = { stroke: COLORS.bg, strokeThickness: 6, align: 'center' };
     this.hint = scene.add
@@ -190,7 +174,7 @@ export class FortressRaid {
   }
 
   /** Whether a touch lands on a button that lies over the map. */
-  isOverButton(p: Point): boolean {
+  isOverButton(p: ScreenPoint): boolean {
     return (
       this.giveUp.visible &&
       Math.abs(p.x - GIVE_UP.x) <= GIVE_UP.width / 2 &&
@@ -210,33 +194,23 @@ export class FortressRaid {
     if (this.run) clearRun();
   }
 
-  /** How far a unit is drawn from its true place. */
-  offset(unitId: string): Point {
-    return this.offsets.get(unitId) ?? { x: 0, y: 0 };
-  }
-
-  /** The step a hero takes toward a raider, if one is under way. */
-  chaseStep(hero: Hero): { to: number; frac: number } | null {
-    return this.fighterOf(hero)?.step ?? null;
+  /** The raid under way, or the one before the break; null outside of a run. */
+  current(): RaidState | null {
+    return this.run?.raid ?? null;
   }
 
   /** Whether a hero has fallen or fled in this run, and is out until its end. */
   isOut(hero: Hero): boolean {
-    const fighter = this.fighterOf(hero);
-    return !!fighter && !isStanding(fighter);
+    return isOut(this.current(), hero);
   }
 
   /** What to say of a hero who takes no orders now, or null. */
   noOrdersReason(hero: Hero): string | null {
-    const fighter = this.fighterOf(hero);
+    const fighter = fighterOf(this.current(), hero);
     if (!fighter) return null;
     if (fighter.hp <= 0) return 'Fallen: back after this run';
     if (fighter.fled) return 'Fled: back after this run';
     return fighter.fleeing ? 'Fleeing: Rally turns them around' : null;
-  }
-
-  private fighterOf(hero: Hero): Fighter | undefined {
-    return this.run?.raid.fighters.find((f) => f.hero === hero);
   }
 
   begin(): void {
@@ -261,7 +235,7 @@ export class FortressRaid {
       return;
     }
     this.bestBefore = loadBestRun();
-    this.syncRaid(this.run.raid);
+    this.host.syncRaid(this.run.raid);
     this.host.updateHud();
   }
 
@@ -304,9 +278,9 @@ export class FortressRaid {
   private showWave(run: RunState): void {
     this.following = true;
     this.refusal = { text: '', untilMs: 0 };
-    this.clearRaiders();
+    this.stage.map.clearRaiders();
     this.host.onWave();
-    this.syncRaid(run.raid);
+    this.host.syncRaid(run.raid);
     this.host.updateHud();
   }
 
@@ -322,7 +296,9 @@ export class FortressRaid {
     while (this.acc >= STEP_MS) {
       this.acc -= STEP_MS;
       const inBreak = isBreak(run);
-      this.showRaidEvents(run.raid, tickRun(run, this.stage.state, this.stage.terrain, STEP_MS));
+      const events = tickRun(run, this.stage.state, this.stage.terrain, STEP_MS);
+      this.stage.map.showEvents(run.raid, events);
+      if (events.some((e) => e.type === 'structureBroken')) this.host.onStructureBroken();
       if (inBreak !== isBreak(run) || run.over) {
         this.acc = 0;
         break;
@@ -336,15 +312,15 @@ export class FortressRaid {
       if (run.breakLeftMs === WAVES.breakMs) this.beginBreak(run);
       this.host.updateHud();
     } else {
-      this.syncRaid(run.raid);
+      this.host.syncRaid(run.raid);
       this.host.updateHud();
       this.host.onTicked();
     }
   }
 
   private beginBreak(run: RunState): void {
-    this.clearRaiders();
-    this.syncRaid(run.raid);
+    this.stage.map.clearRaiders();
+    this.host.syncRaid(run.raid);
     if (run.beaten > 0) recordRun(this.score(run));
     this.host.onBreak();
     saveRun(run);
@@ -356,7 +332,7 @@ export class FortressRaid {
     // After a reload the record may be this very run's, so an equal one counts too.
     const isBest = score.waves > 0 && (!this.bestBefore || !isBetterRun(this.bestBefore, score));
     if (isBest) recordRun(score);
-    this.syncRaid(run.raid);
+    this.host.syncRaid(run.raid);
     // After giving up, the screen stays as it is while it fades out.
     if (!gaveUp) this.host.updateHud();
     const best = isBest ? score : (this.bestBefore ?? score);
@@ -365,50 +341,6 @@ export class FortressRaid {
 
   private score(run: RunState): RunScore {
     return { waves: run.beaten, timeMs: run.clockMs, felled: runFelled(run) };
-  }
-
-  private clearRaiders(): void {
-    this.raiderSprites.forEach((s) => s.destroy());
-    this.raiderSprites.clear();
-    this.offsets.clear();
-  }
-
-  /** Show what happened in the fight; `big` numbers are for skills. */
-  private showRaidEvents(raid: RaidState, events: readonly RaidEvent[], big = false): void {
-    for (const event of events) {
-      if (event.type === 'arrowShot' || event.type === 'struckOver') {
-        const from = this.stage.heroSprites.get(event.heroId);
-        const to = this.raiderPos(raid, event.raiderId);
-        if (!from || !to) continue;
-        if (event.type === 'arrowShot') this.effects.arrow(from, to);
-        else this.effects.thrust(from, to);
-      } else if (event.type === 'structureBroken') {
-        this.host.onStructureBroken();
-      } else if (event.type === 'structureHit') {
-        const { cols } = this.stage.state;
-        const at = cellCenter(event.cell % cols, Math.floor(event.cell / cols));
-        this.effects.number(at, `${Math.round(event.damage)}`, COLORS.muted);
-      } else if (event.type === 'heroHit' || event.type === 'heroHealed') {
-        const sprite = this.stage.heroSprites.get(event.heroId);
-        if (!sprite) continue;
-        if (event.type === 'heroHit') {
-          this.flashPawn(sprite);
-          this.effects.number(sprite, `${Math.round(event.damage)}`, COLORS.danger, big);
-        } else {
-          this.effects.number(sprite, `+${Math.round(event.amount)}`, COLORS.heal, big);
-        }
-      } else if (event.type === 'raiderHit') {
-        this.flashPawn(this.raiderSprites.get(event.raiderId));
-        const at = this.raiderPos(raid, event.raiderId);
-        const label = `${Math.round(event.damage)}${event.crit ? '!' : ''}`;
-        if (at) this.effects.number(at, label, event.crit || big ? COLORS.gold : COLORS.text, big);
-      }
-    }
-  }
-
-  private raiderPos(raid: RaidState, raiderId: string): Point | null {
-    const raider = raid.raiders.find((r) => r.id === raiderId);
-    return raider ? stepPos(this.stage.state.cols, raider.col, raider.row, raider.step) : null;
   }
 
   /** A tap on a skill button. */
@@ -426,28 +358,9 @@ export class FortressRaid {
       return;
     }
     this.refusal = { text: '', untilMs: 0 };
-    if (effect.kind === 'strike') {
-      const targets = events.flatMap((e) =>
-        e.type === 'raiderHit' ? (this.raiderPos(raid, e.raiderId) ?? []) : []
-      );
-      this.effects.volley(this.strongholdPos(), (effect.range + 0.5) * CELL, targets);
-    } else {
-      this.effects.rally(
-        events.flatMap((e) =>
-          e.type === 'heroCheered' || e.type === 'heroHealed'
-            ? (this.stage.heroSprites.get(e.heroId) ?? [])
-            : []
-        )
-      );
-    }
-    this.showRaidEvents(raid, events, true);
-    this.syncRaid(raid);
+    this.stage.map.showSkill(raid, effect, events);
+    this.host.syncRaid(raid);
     this.host.updateHud();
-  }
-
-  private strongholdPos(): Point {
-    const hold = this.stage.state.cells.findIndex((c) => c?.structureId === STRONGHOLD_ID);
-    return cellCenter(hold % this.stage.state.cols, Math.floor(hold / this.stage.state.cols));
   }
 
   /**
@@ -455,80 +368,9 @@ export class FortressRaid {
    * first the raiders who arrive, then the heroes, then the stronghold.
    */
   private followFight(raid: RaidState, dt: number): void {
-    let points: Point[];
-    if (raid.clockMs < RAID_INTRO_MS) {
-      points = raid.raiders.map((r) => stepPos(this.stage.state.cols, r.col, r.row, r.step));
-    } else {
-      points = raid.fighters.filter(inFight).map((f) => this.host.heroPos(f.hero));
-    }
-    if (points.length === 0) {
-      points = [this.strongholdPos()];
-    }
-    const mean = (pick: (p: Point) => number): number =>
-      points.reduce((sum, p) => sum + pick(p), 0) / points.length;
-    this.stage.mapCam.glideTo(
-      mean((p) => p.x),
-      mean((p) => p.y),
-      dt
-    );
-  }
-
-  /** Outside of a fight: draw heroes who share a spot a little apart. */
-  spreadHeroes(): void {
-    const standing = this.stage.heroes.filter((h) => !this.isOut(h));
-    this.drawApart(new Map(standing.map((h) => [h.id, this.truePos(h)])));
-  }
-
-  /** Where a hero is by the rules, without the shift of the drawing. */
-  private truePos(hero: Hero): Point {
-    const { x, y } = this.host.heroPos(hero);
-    const shifted = this.offset(hero.id);
-    return { x: x - shifted.x, y: y - shifted.y };
-  }
-
-  private drawApart(at: ReadonlyMap<string, Point>): void {
-    const apart = spreadApart([...at.values()]);
-    this.offsets = new Map(
-      [...at].map(([id, p], i) => [id, { x: apart[i].x - p.x, y: apart[i].y - p.y }])
-    );
-  }
-
-  /** Draw everybody where they are now, a little apart where they would overlap. */
-  private syncRaid(raid: RaidState): void {
-    const { scene, state, raiderLayer, heroSprites } = this.stage;
-    const at = new Map<string, Point>();
-    for (const f of raid.fighters) {
-      if (isStanding(f)) at.set(f.hero.id, this.truePos(f.hero));
-    }
-    for (const r of raid.raiders) {
-      if (r.hp > 0) at.set(r.id, stepPos(state.cols, r.col, r.row, r.step));
-    }
-    this.drawApart(at);
-
-    this.host.syncHeroes();
-    for (const f of raid.fighters) heroSprites.get(f.hero.id)?.setCondition(f);
-    for (const raider of raid.raiders) {
-      let sprite = this.raiderSprites.get(raider.id);
-      const pos = at.get(raider.id);
-      if (!pos) {
-        sprite?.destroy();
-        this.raiderSprites.delete(raider.id);
-        continue;
-      }
-      if (!sprite) {
-        sprite = new RaiderSprite(scene, raider, PAWN_RADIUS);
-        raiderLayer.add(sprite);
-        this.raiderSprites.set(raider.id, sprite);
-      }
-      const { x, y } = this.offset(raider.id);
-      sprite.sync(pos.x + x, pos.y + y, raider);
-    }
-  }
-
-  /** A short jolt on whoever takes a blow. */
-  private flashPawn(sprite: Phaser.GameObjects.Container | undefined): void {
-    if (!sprite) return;
-    this.stage.scene.tweens.add({ targets: sprite, scale: { from: 1.25, to: 1 }, duration: 160 });
+    const arriving = raid.clockMs < RAID_INTRO_MS;
+    const standing = raid.fighters.filter(inFight).map((f) => spotOf(raid, f.hero));
+    this.stage.map.glideTo(arriving ? raid.raiders : standing, dt);
   }
 
   /** The top line, the alert below it, and what the footer allows right now. */
