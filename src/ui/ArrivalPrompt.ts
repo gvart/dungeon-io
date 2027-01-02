@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { COLORS, FONT, FONT_FAMILY, HEX } from './theme';
 import { type Button, makeButton } from './Button';
 import { type Hero, heroStats } from '../systems/hero';
+import type { Ranks } from '../systems/meta';
 
 export interface ArrivalPromptConfig {
   onAccept: () => void;
@@ -115,8 +116,8 @@ export class ArrivalPrompt {
     return this.opened;
   }
 
-  show(hero: Hero): void {
-    const s = heroStats(hero);
+  show(hero: Hero, ranks: Ranks): void {
+    const s = heroStats(hero, undefined, ranks);
     const stars = hero.stars > 0 ? ' ' + '★'.repeat(hero.stars) : '';
     this.nameText.setText(`${hero.name}   Lv ${hero.level}${stars}`);
     this.statsText.setText(

@@ -4,8 +4,8 @@ import { BootScene } from './scenes/Boot';
 import { PreloadScene } from './scenes/Preload';
 import { MainMenuScene } from './scenes/MainMenu';
 import { FortressScene } from './scenes/Fortress';
-import { DungeonScene } from './scenes/Dungeon';
 import { ResultsScene } from './scenes/Results';
+import { UpgradesScene } from './scenes/Upgrades';
 
 const config: Phaser.Types.Core.GameConfig = {
   type: Phaser.AUTO,
@@ -21,13 +21,17 @@ const config: Phaser.Types.Core.GameConfig = {
   },
   // Pixel-art friendly defaults; flip to false later if using smooth art.
   pixelArt: false,
-  scene: [BootScene, PreloadScene, MainMenuScene, FortressScene, DungeonScene, ResultsScene],
+  scene: [BootScene, PreloadScene, MainMenuScene, FortressScene, ResultsScene, UpgradesScene],
 };
 
 // Boot only when the real mount point exists. This keeps unit tests safe: they
 // import scenes for their GAME_WIDTH/HEIGHT constants (which evaluates this
 // module) and boot their own headless game, without a stray game booting here.
-if (typeof document !== 'undefined' && document.getElementById('game')) {
+const mount = typeof document !== 'undefined' ? document.getElementById('game') : null;
+if (mount && new URLSearchParams(window.location.search).has('look')) {
+  // The style test of the 2.5D look: its code is loaded only on this page.
+  void import('./look/page').then(({ startStyleTest }) => startStyleTest(mount));
+} else if (mount) {
   const game = new Phaser.Game(config);
   // Mobile browsers settle their viewport (address bar) after load; refresh the
   // Scale Manager so the canvas bounds used for input mapping aren't stale.

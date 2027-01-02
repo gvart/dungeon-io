@@ -11,8 +11,10 @@ export interface EnemyDef {
   id: string;
   name: string;
   hp: number;
-  /** Damage per blow, against heroes and structures alike. */
+  /** Damage per blow. */
   attack: number;
+  /** How many times the damage a blow does to a structure; 1 if not given. */
+  structureFactor?: number;
   /** Time between blows, in ms. */
   attackIntervalMs: number;
   /** Movement speed in grid cells per second. */
@@ -31,6 +33,25 @@ export const ENEMIES: Record<string, EnemyDef> = {
     moveSpeed: 1,
     fillColor: 0xc0563f,
   },
+  runner: {
+    id: 'runner',
+    name: 'Runner',
+    hp: 25,
+    attack: 4,
+    attackIntervalMs: 1000,
+    moveSpeed: 1.8,
+    fillColor: 0xd9a13b,
+  },
+  brute: {
+    id: 'brute',
+    name: 'Brute',
+    hp: 140,
+    attack: 14,
+    structureFactor: 2,
+    attackIntervalMs: 1000,
+    moveSpeed: 0.6,
+    fillColor: 0x7d4bb0,
+  },
 };
 
 /** Enemies that enter the map together. */
@@ -39,6 +60,8 @@ export interface RaidGroup {
   atMs: number;
   enemyId: string;
   count: number;
+  /** How many times their usual health they have; 1 if not given. */
+  toughness?: number;
 }
 
 export const FIRST_RAID: readonly RaidGroup[] = [
@@ -56,6 +79,8 @@ export const RAID_RULES = {
   guardRange: 4,
   /** Heroes without a post go for raiders this close (cells) to the stronghold... */
   defendRange: 5,
+  /** ...or this close to them, when it is at the side of another hero... */
+  helpRange: 6,
   /** ...and wait for them no farther from it than this. */
   gatherRange: 2,
   /** Raiders need a start at least this many steps from the stronghold. */

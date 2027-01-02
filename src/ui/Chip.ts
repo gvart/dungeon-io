@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { playSound } from './sounds';
 import { COLORS, FONT, FONT_FAMILY, HEX, TOUCH_MIN } from './theme';
 
 export interface ChipConfig {
@@ -8,7 +9,11 @@ export interface ChipConfig {
   h: number;
   title: string;
   sub: string;
+  /** Bigger text, for a card. */
+  large?: boolean;
   onTap: () => void;
+  /** A tap while disabled, say to tell why. */
+  onRefused?: () => void;
 }
 
 /**
@@ -23,14 +28,17 @@ export class Chip extends Phaser.GameObjects.Container {
   private readonly chipW: number;
   private readonly chipH: number;
   private selected = false;
+  private frame: number | null = null;
   private enabled = true;
   /** Armed once a press starts on this chip; survives a stray pointerout. */
   private armed = false;
   private readonly onTap: () => void;
+  private readonly onRefused?: () => void;
 
   constructor(scene: Phaser.Scene, cfg: ChipConfig) {
     super(scene, cfg.x, cfg.y);
     this.onTap = cfg.onTap;
+    this.onRefused = cfg.onRefused;
     this.chipW = Math.max(cfg.w, TOUCH_MIN);
     this.chipH = Math.max(cfg.h, TOUCH_MIN);
 
@@ -38,15 +46,20 @@ export class Chip extends Phaser.GameObjects.Container {
     this.add(this.gfx);
 
     this.titleText = scene.add
-      .text(0, -12, cfg.title, {
+      .text(0, cfg.large ? -28 : -12, cfg.title, {
         fontFamily: FONT_FAMILY,
-        fontSize: FONT.small,
+        fontSize: cfg.large ? FONT.button : FONT.small,
         color: COLORS.text,
         fontStyle: 'bold',
       })
       .setOrigin(0.5);
     this.subText = scene.add
-      .text(0, 14, cfg.sub, { fontFamily: FONT_FAMILY, fontSize: '14px', color: COLORS.muted })
+      .text(0, cfg.large ? 24 : 14, cfg.sub, {
+        fontFamily: FONT_FAMILY,
+        fontSize: cfg.large ? '22px' : '14px',
+        color: cfg.large ? COLORS.gold : COLORS.muted,
+        align: 'center',
+      })
       .setOrigin(0.5);
     this.add([this.titleText, this.subText]);
 
@@ -71,27 +84,39 @@ export class Chip extends Phaser.GameObjects.Container {
     scene.add.existing(this);
   }
 
-  /** Settle a release: fire onTap when armed, enabled, and released in the hit area. */
+  /** Settle a release in the hit area: fire onTap, or onRefused when disabled. */
   private resolveTap(p: Phaser.Input.Pointer): void {
     if (!this.armed) return;
     this.armed = false;
-    if (!this.enabled) return;
     // Test against the configured `chipW×chipH` hit area (not `getBounds()`,
     // which is the union of the small child texts — see Button.resolveTap).
     const m = this.getWorldTransformMatrix();
     const hw = (this.chipW / 2) * Math.abs(m.scaleX);
     const hh = (this.chipH / 2) * Math.abs(m.scaleY);
-    if (Math.abs(p.x - m.tx) <= hw && Math.abs(p.y - m.ty) <= hh) this.onTap();
+    if (Math.abs(p.x - m.tx) > hw || Math.abs(p.y - m.ty) > hh) return;
+    const { scene } = this; // the chip may be gone after its tap
+    if (this.enabled) this.onTap();
+    else this.onRefused?.();
+    playSound(scene, 'tap');
   }
 
   setSelected(active: boolean): this {
+    if (this.selected === active) return this;
     this.selected = active;
     this.redraw();
     return this;
   }
 
   setEnabled(enabled: boolean): this {
+    if (this.enabled === enabled) return this;
     this.enabled = enabled;
+    this.redraw();
+    return this;
+  }
+
+  /** A frame in a color of its own, or null for the usual one. */
+  setFrame(color: number | null): this {
+    this.frame = color;
     this.redraw();
     return this;
   }
@@ -109,10 +134,10 @@ export class Chip extends Phaser.GameObjects.Container {
   private redraw(): void {
     const r = 12;
     const fill = this.selected ? HEX.buttonFillDown : HEX.buttonFill;
-    const border = this.selected ? HEX.selected : HEX.panelBorder;
+    const border = this.selected ? HEX.selected : (this.frame ?? HEX.panelBorder);
     this.gfx.clear();
     this.gfx.fillStyle(fill, 1);
-    this.gfx.lineStyle(this.selected ? 3 : 2, border, 1);
+    this.gfx.lineStyle(this.frame !== null ? 5 : this.selected ? 3 : 2, border, 1);
     this.gfx.fillRoundedRect(-this.chipW / 2, -this.chipH / 2, this.chipW, this.chipH, r);
     this.gfx.strokeRoundedRect(-this.chipW / 2, -this.chipH / 2, this.chipW, this.chipH, r);
     this.setAlpha(this.enabled ? 1 : 0.45);

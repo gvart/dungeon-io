@@ -7,7 +7,15 @@ import {
   placeStructure,
 } from './grid';
 import { baselineAttributes, type Hero, makePlayerHero } from './hero';
-import { commandAssist, commandGather, commandMove, type GatherNode, tickWorld } from './task';
+import {
+  commandAssist,
+  commandGather,
+  commandGuard,
+  commandMove,
+  describeTask,
+  type GatherNode,
+  tickWorld,
+} from './task';
 import { type TerrainType } from './terrain';
 
 function grass(state: FortressState): TerrainType[] {
@@ -71,6 +79,43 @@ describe('assistBuild task', () => {
   });
 });
 
+describe('repairing', () => {
+  it('makes a damaged structure whole, and then the hero is free again', () => {
+    const s = createInitialFortress(1);
+    const t = grass(s);
+    s.cells[indexOf(s, 2, 0)] = { structureId: 'wall', damage: 30 };
+    const h = hero(0, 0);
+    const { exp } = h;
+    expect(commandAssist(s, t, h, 2, 0)).toBe(true);
+    run(s, t, [h], [], 20);
+    expect(s.cells[indexOf(s, 2, 0)]!.damage).toBeLessThan(30);
+    run(s, t, [h], [], 100);
+    expect(s.cells[indexOf(s, 2, 0)]).toEqual({ structureId: 'wall' });
+    expect(h.task.kind).toBe('idle');
+    expect(h.exp).toBe(exp);
+  });
+
+  it('follows on building, when the site was hit', () => {
+    const s = createInitialFortress(1);
+    const t = grass(s);
+    s.cells[indexOf(s, 2, 0)] = { structureId: 'wall', build: 0.9, damage: 30 };
+    const h = hero(0, 0);
+    commandAssist(s, t, h, 2, 0);
+    run(s, t, [h], [], 150);
+    expect(s.cells[indexOf(s, 2, 0)]).toEqual({ structureId: 'wall' });
+  });
+
+  it('is refused where nothing is damaged, and never happens by itself', () => {
+    const s = createInitialFortress(1);
+    const t = grass(s);
+    s.cells[indexOf(s, 2, 0)] = { structureId: 'wall' };
+    expect(commandAssist(s, t, hero(0, 0), 2, 0)).toBe(false);
+    s.cells[indexOf(s, 2, 0)] = { structureId: 'wall', damage: 30 };
+    run(s, t, [], [], 100);
+    expect(s.cells[indexOf(s, 2, 0)]!.damage).toBe(30);
+  });
+});
+
 describe('gather task', () => {
   it('accrues resources, depletes the node, and clears the cell', () => {
     const s = createInitialFortress(1);
@@ -103,5 +148,34 @@ describe('gather task', () => {
       reported.push(...depletedCells);
     }
     expect(reported).toEqual([indexOf(s, 3, 3)]);
+  });
+});
+
+describe('describeTask', () => {
+  it('tells building from repairing', () => {
+    const s = createInitialFortress(1);
+    const t = grass(s);
+    const h = hero(0, 0);
+    s.cells[indexOf(s, 3, 3)] = { structureId: 'wall', build: 0 };
+    expect(commandAssist(s, t, h, 3, 3)).toBe(true);
+    expect(describeTask(s, h, false)).toBe('Building');
+    s.cells[indexOf(s, 3, 3)] = { structureId: 'wall', damage: 20 };
+    expect(describeTask(s, h, false)).toBe('Repairing');
+  });
+
+  it('tells the way to a post from standing there', () => {
+    const s = createInitialFortress(1);
+    const t = grass(s);
+    const h = hero(0, 0);
+    expect(commandGuard(s, t, h, 0, 3)).toBe(true);
+    expect(describeTask(s, h, false)).toBe('Walking to the post');
+    run(s, t, [h], [], 60);
+    expect(describeTask(s, h, true)).toBe('On guard');
+  });
+
+  it('says that a hero without orders defends in a fight', () => {
+    const s = createInitialFortress(1);
+    expect(describeTask(s, hero(0, 0), true)).toBe('Defending');
+    expect(describeTask(s, hero(0, 0), false)).toBe('Waiting for orders');
   });
 });

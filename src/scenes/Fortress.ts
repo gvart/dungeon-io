@@ -4,6 +4,8 @@ import { COLORS, FONT, FONT_FAMILY, HEX } from '../ui/theme';
 import { makeButton } from '../ui/Button';
 import { BuildPanel, type BuildSelection, PANEL_TOP } from '../ui/BuildPanel';
 import { HeroPanel, HERO_PANEL_TOP, type HeroCommand } from '../ui/HeroPanel';
+import { makeMuteButton } from '../ui/muteButton';
+import { playSound } from '../ui/sounds';
 import { ArrivalPrompt, ARRIVAL_TOP, ARRIVAL_BOTTOM } from '../ui/ArrivalPrompt';
 import { getStructure } from '../data/structures';
 import {
@@ -18,12 +20,13 @@ import {
 } from '../systems/grid';
 import { generateTerrain, isClearable, terrainAt, type TerrainType } from '../systems/terrain';
 import { loadOrCreateFortress, saveFortress } from '../systems/save';
-import { createStarterRoster, type Hero, promote } from '../systems/hero';
+import { createStarterRoster, type Hero, idleTask, promote } from '../systems/hero';
 import {
   commandAssist,
   commandGather,
   commandGuard,
   commandMove,
+  describeTask,
   type GatherNode,
   rehydratePath,
   tickWorld,
@@ -37,10 +40,21 @@ import {
 } from '../systems/recruit';
 import { type HeroWorld, loadHeroes, saveHeroes } from '../systems/heroSave';
 import { hasHeroPlace, noPlaceReason, sendAway } from '../systems/housing';
-import { isWalkable } from '../systems/pathfind';
+import { isShutIn, startCell } from '../systems/startCell';
+import { loadBestRun } from '../systems/bestRun';
+import {
+  dueLine,
+  isKept,
+  keepKnownLine,
+  type KeptLine,
+  loadKnownLines,
+} from '../systems/firstLines';
+import { FIRST_LINES } from '../data/firstLines';
 import { TerrainRenderer } from './fortress/TerrainRenderer';
 import { MapCamera } from './fortress/MapCamera';
 import { HeroSprite } from './fortress/HeroSprite';
+import { RaidersWay } from './fortress/RaidersWay';
+import { StructureMarks } from './fortress/StructureMarks';
 import { CELL, cellCenter, PAWN_RADIUS, stepPos } from './fortress/cells';
 import { FortressRaid } from './fortress/FortressRaid';
 import { MapInput } from './fortress/MapInput';
@@ -56,6 +70,8 @@ const FOOTER_TOP = GAME_HEIGHT - 200;
 const MAP_INSETS = { top: HEADER_BOTTOM + 24, bottom: GAME_HEIGHT - FOOTER_TOP };
 /** Resources auto-saved at most this often (sim ms) while heroes work. */
 const SAVE_INTERVAL_MS = 4000;
+/** The middle of the strip between the panels and the footer buttons. */
+const GUIDE_Y = GAME_HEIGHT - 179;
 /** Tap-pick radius (world px) for selecting a pawn — forgiving for touch. */
 const HERO_PICK_RADIUS = 36;
 
@@ -71,6 +87,10 @@ export class FortressScene extends BaseScene {
   private selection: BuildSelection = { mode: 'none' };
 
   private mapLayer!: Phaser.GameObjects.Container;
+  /** Parts of the map layer, from below: structures, raiders, heroes. */
+  private structLayer!: Phaser.GameObjects.Container;
+  private raiderLayer!: Phaser.GameObjects.Container;
+  private heroLayer!: Phaser.GameObjects.Container;
   private uiLayer!: Phaser.GameObjects.Container;
   private uiCamera!: Phaser.Cameras.Scene2D.Camera;
   private terrainView!: TerrainRenderer;
@@ -78,11 +98,18 @@ export class FortressScene extends BaseScene {
 
   private structGfx!: Phaser.GameObjects.Graphics;
   private gridGfx!: Phaser.GameObjects.Graphics;
+  private marks!: StructureMarks;
+  private raidersWay!: RaidersWay;
   private sprites: Phaser.GameObjects.Image[] = [];
   private labels: Phaser.GameObjects.Text[] = [];
 
   private buildPanel!: BuildPanel;
   private hudText!: Phaser.GameObjects.Text;
+  /** What to do next, for a new player or when no raid is possible. */
+  private guide!: Phaser.GameObjects.Text;
+  /** As of the beginning of this visit: a line seen now stays until it is done. */
+  private knownLines = new Set<KeptLine>();
+  private isVeteran = false;
 
   // Hero/garrison layer.
   private heroWorld!: HeroWorld;
@@ -105,9 +132,12 @@ export class FortressScene extends BaseScene {
     super('Fortress');
   }
 
-  create(): void {
+  /** `startRun`: go straight into a raid, for "Play again". */
+  create(data: { startRun?: boolean } = {}): void {
     this.state = loadOrCreateFortress();
     this.terrain = generateTerrain(this.state.seed, this.state.cols, this.state.rows);
+    this.knownLines = loadKnownLines();
+    this.isVeteran = loadBestRun() !== null;
 
     // Layers: map (pannable) and UI (fixed). Gate each by camera so neither
     // double-renders. Setting cameraFilter on the root containers gates the
@@ -136,7 +166,10 @@ export class FortressScene extends BaseScene {
     );
 
     this.structGfx = this.add.graphics().setDepth(10);
-    this.mapLayer.add(this.structGfx);
+    this.structLayer = this.add.container(0, 0, [this.structGfx]);
+    this.marks = new StructureMarks(this, this.state, this.terrain);
+    this.raidersWay = new RaidersWay(this, this.state, this.terrain);
+    this.mapLayer.add([this.raidersWay.root, this.structLayer, this.marks.root]);
     this.gridGfx = this.add.graphics().setDepth(20).setVisible(false);
     this.mapLayer.add(this.gridGfx);
     this.drawGridLines(mapW, mapH);
@@ -149,8 +182,7 @@ export class FortressScene extends BaseScene {
     // leaving the scene — discrete actions save immediately, this catches the rest.
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.raid.abandon();
-      saveHeroes(this.heroWorld);
-      saveFortress(this.state);
+      this.saveAll();
     });
 
     this.mapCam = new MapCamera(this.cameras.main, mapW, mapH, MAP_INSETS);
@@ -162,6 +194,8 @@ export class FortressScene extends BaseScene {
     this.buildUi();
     this.updateHud();
     this.syncHeroes();
+    this.raid.resume();
+    if (data.startRun) this.raid.begin();
   }
 
   // --- Hero world ---------------------------------------------------------
@@ -172,6 +206,12 @@ export class FortressScene extends BaseScene {
     if (loaded) {
       this.heroWorld = loaded;
       alignRecruitClock(loaded.recruit, this.simClock);
+      // Older builds could start a hero in a pocket between water and trees.
+      for (const hero of loaded.heroes) {
+        if (!isShutIn(this.state, this.terrain, hero)) continue;
+        const others = loaded.heroes.filter((h) => h !== hero);
+        Object.assign(hero, startCell(this.state, this.terrain, others), { task: idleTask() });
+      }
       // Paths aren't persisted — recompute them for any in-progress task.
       for (const hero of this.heroWorld.heroes) {
         rehydratePath(this.state, this.terrain, hero);
@@ -188,38 +228,11 @@ export class FortressScene extends BaseScene {
     saveHeroes(this.heroWorld);
   }
 
-  /** Nearest walkable, unoccupied cell to the map center (spiral outward). */
-  private spiralFreeCell(isOccupied: (col: number, row: number) => boolean): {
-    col: number;
-    row: number;
-  } {
-    const cx = Math.floor(this.state.cols / 2);
-    const cy = Math.floor(this.state.rows / 2);
-    const max = this.state.cols + this.state.rows;
-    for (let radius = 0; radius <= max; radius++) {
-      for (let dy = -radius; dy <= radius; dy++) {
-        for (let dx = -radius; dx <= radius; dx++) {
-          if (Math.abs(dx) + Math.abs(dy) !== radius) continue;
-          const col = cx + dx;
-          const row = cy + dy;
-          if (!isWalkable(this.state, this.terrain, col, row)) continue;
-          if (isOccupied(col, row)) continue;
-          return { col, row };
-        }
-      }
-    }
-    return { col: cx, row: cy };
-  }
-
-  /** Place starter heroes on distinct walkable cells near the map center. */
+  /** Place starter heroes on cells of their own near the map center. */
   private placeStarterHeroes(heroes: Hero[]): void {
-    const taken = new Set<string>();
-    for (const hero of heroes) {
-      const { col, row } = this.spiralFreeCell((c, r) => taken.has(`${c},${r}`));
-      hero.col = col;
-      hero.row = row;
-      taken.add(`${col},${row}`);
-    }
+    heroes.forEach((hero, i) =>
+      Object.assign(hero, startCell(this.state, this.terrain, heroes.slice(0, i)))
+    );
   }
 
   /** Seed a handful of gather nodes from the terrain's trees and rocks. */
@@ -235,9 +248,12 @@ export class FortressScene extends BaseScene {
   }
 
   private createHeroSprites(): void {
+    this.raiderLayer = this.add.container(0, 0);
+    this.heroLayer = this.add.container(0, 0);
+    this.mapLayer.add([this.raiderLayer, this.heroLayer]);
     for (const hero of this.heroWorld.heroes) {
       const sprite = new HeroSprite(this, hero, PAWN_RADIUS, this.heroAppearance.frameFor(hero.id));
-      this.mapLayer.add(sprite);
+      this.heroLayer.add(sprite);
       this.heroSprites.set(hero.id, sprite);
     }
   }
@@ -261,6 +277,7 @@ export class FortressScene extends BaseScene {
   }
 
   private redrawStructures(): void {
+    this.raidersWay.markStale();
     this.structGfx.clear();
     this.labels.forEach((t) => t.destroy());
     this.labels = [];
@@ -292,7 +309,7 @@ export class FortressScene extends BaseScene {
           } else {
             sprite.setScale(Math.min(size / sprite.width, size / sprite.height));
           }
-          this.mapLayer.add(sprite);
+          this.structLayer.add(sprite);
           this.sprites.push(sprite);
           continue;
         }
@@ -311,7 +328,7 @@ export class FortressScene extends BaseScene {
           })
           .setOrigin(0.5)
           .setDepth(10);
-        this.mapLayer.add(label);
+        this.structLayer.add(label);
         this.labels.push(label);
       }
     }
@@ -331,27 +348,36 @@ export class FortressScene extends BaseScene {
   update(_t: number, dt: number): void {
     if (!this.heroWorld) return;
     this.mapCam.update(dt, this.panelHeight());
-    if (this.raid.isActive()) {
-      this.raid.update(dt);
+    if (this.raid.isActive()) this.raid.update(dt);
+    this.marks.sync(this.heroPanel.armedCommand() === 'guard');
+    this.raidersWay.show(
+      !this.raid.isFighting() && (this.raid.isActive() || this.buildPanel.isOpen())
+    );
+    if (this.raid.isFighting()) {
       this.acc = 0; // the world stands still meanwhile
       return;
     }
+    if (this.raid.isChoosing()) return;
+    // Between two waves the world goes on, but recruits wait for the end of the run.
+    const inRun = this.raid.isActive();
+    const { heroes } = this.heroWorld;
     this.acc += dt;
     let steps = 0;
     while (this.acc >= STEP_MS && steps < MAX_STEPS_PER_FRAME) {
       this.acc -= STEP_MS;
-      this.simClock += STEP_MS;
+      if (!inRun) this.simClock += STEP_MS;
       const result = tickWorld({
         state: this.state,
         terrain: this.terrain,
-        heroes: this.heroWorld.heroes,
+        heroes: inRun ? heroes.filter((h) => !this.raid.isOut(h)) : heroes,
         nodes: this.heroWorld.nodes,
         dtMs: STEP_MS,
       });
       for (const idx of result.depletedCells) {
         this.terrainView.eraseCell(idx % this.state.cols, Math.floor(idx / this.state.cols));
+        this.raidersWay.markStale();
       }
-      tickRecruit(this.heroWorld.recruit, this.state, this.simClock);
+      if (!inRun) tickRecruit(this.heroWorld.recruit, this.state, this.simClock);
       steps++;
     }
     // Drop any backlog beyond the cap (e.g. after the tab was backgrounded) so a
@@ -360,7 +386,7 @@ export class FortressScene extends BaseScene {
     if (steps === 0) return;
 
     this.syncHeroes();
-    this.refreshArrival();
+    if (!inRun) this.refreshArrival();
     this.updateHud();
     if (this.heroPanel.isOpen()) this.heroPanel.refresh();
 
@@ -373,31 +399,38 @@ export class FortressScene extends BaseScene {
 
     if (this.simClock - this.lastSaveClock >= SAVE_INTERVAL_MS) {
       this.lastSaveClock = this.simClock;
-      saveHeroes(this.heroWorld);
-      saveFortress(this.state);
+      this.saveAll();
     }
+  }
+
+  private saveAll(): void {
+    saveHeroes(this.heroWorld);
+    saveFortress(this.state);
   }
 
   // --- Heroes -------------------------------------------------------------
 
   /** Pixel center of a pawn, interpolated along its path for smooth walking. */
   private heroRenderPos(hero: Hero): { x: number; y: number } {
-    const { cols } = this.state;
-    const chase = this.raid.chaseStep(hero);
-    if (chase) return stepPos(cols, hero.col, hero.row, chase);
     const { path, stepFrac } = hero.task;
     const walking = path && path.length > 1 && stepFrac;
-    return stepPos(cols, hero.col, hero.row, walking ? { to: path[1], frac: stepFrac } : null);
+    const step = this.raid.chaseStep(hero) ?? (walking ? { to: path[1], frac: stepFrac } : null);
+    const { x, y } = stepPos(this.state.cols, hero.col, hero.row, step);
+    const aside = this.raid.offset(hero.id);
+    return { x: x + aside.x, y: y + aside.y };
   }
 
   /** Position every pawn (interpolated along its path) and refresh selection. */
   private syncHeroes(): void {
+    if (!this.raid.isFighting()) this.raid.spreadHeroes();
     for (const hero of this.heroWorld.heroes) {
       const sprite = this.heroSprites.get(hero.id);
       if (!sprite) continue;
       const { x, y } = this.heroRenderPos(hero);
       sprite.sync(x, y, hero, hero.id === this.selectedHeroId);
     }
+    // Whoever stands lower is in front, so that nobody covers the health bar of another.
+    this.heroLayer.sort('y');
   }
 
   /** Nearest pawn whose rendered position is within tap range of a world point. */
@@ -405,6 +438,7 @@ export class FortressScene extends BaseScene {
     let best: Hero | null = null;
     let bestDist = HERO_PICK_RADIUS;
     for (const hero of this.heroWorld.heroes) {
+      if (!this.heroSprites.get(hero.id)?.visible) continue; // fled
       const { x, y } = this.heroRenderPos(hero);
       const d = Phaser.Math.Distance.Between(wx, wy, x, y);
       if (d <= bestDist) {
@@ -422,7 +456,7 @@ export class FortressScene extends BaseScene {
       hasHeroPlace(this.state, heroes) ? null : noPlaceReason(this.state)
     );
     if (pending && !this.arrivalPrompt.isOpen()) {
-      this.arrivalPrompt.show(pending.hero);
+      this.arrivalPrompt.show(pending.hero, this.raid.ranks());
     } else if (!pending && this.arrivalPrompt.isOpen()) {
       this.arrivalPrompt.hide();
     }
@@ -434,9 +468,23 @@ export class FortressScene extends BaseScene {
 
   private selectHero(hero: Hero): void {
     this.selectedHeroId = hero.id;
-    this.heroPanel.setMaySendAway(this.heroWorld.heroes.length > 1);
     this.heroPanel.open(hero);
+    this.syncDuty();
     this.syncHeroes();
+  }
+
+  /** Tell the hero panel what its hero can do at this moment of a run. */
+  private syncDuty(): void {
+    const hero = this.selectedHero();
+    if (!hero) return;
+    const last = this.heroWorld.heroes.length === 1 ? 'last hero' : null;
+    this.heroPanel.setDuty({
+      noOrders: this.raid.noOrdersReason(hero),
+      worn: this.raid.wornBy(hero),
+      ranks: this.raid.ranks(),
+      canWork: !this.raid.isFighting(),
+      staysBecause: this.raid.isActive() ? 'not in a run' : last,
+    });
   }
 
   private deselectHero(): void {
@@ -450,10 +498,10 @@ export class FortressScene extends BaseScene {
     if (!hero) return;
     let ok = false;
     if (
-      this.raid.hasFallen(hero) ||
-      (this.raid.isActive() && (cmd === 'assist' || cmd === 'gather'))
+      this.raid.noOrdersReason(hero) !== null ||
+      (this.raid.isFighting() && (cmd === 'assist' || cmd === 'gather'))
     ) {
-      // Nobody works during a raid, and the fallen take no orders.
+      // Nobody works during a fight, and who has fallen or runs takes no orders.
     } else if (cmd === 'move') {
       ok = commandMove(this.state, this.terrain, hero, col, row);
     } else if (cmd === 'guard') {
@@ -480,11 +528,23 @@ export class FortressScene extends BaseScene {
     const backing = this.add.graphics();
     backing.fillStyle(HEX.bg, 0.65);
     backing.fillRect(0, 0, GAME_WIDTH, HEADER_BOTTOM);
-    this.uiLayer.add([backing, this.heading('Fortress', 60)]);
+    const mute = makeMuteButton(this, GAME_WIDTH - 62, 52);
+    this.uiLayer.add([backing, this.heading('Fortress', 60), mute]);
     this.hudText = this.add
       .text(this.cx, 116, '', { fontFamily: FONT_FAMILY, fontSize: FONT.body, color: COLORS.text })
       .setOrigin(0.5);
     this.uiLayer.add(this.hudText);
+    this.guide = this.add
+      .text(this.cx, GUIDE_Y, '', {
+        fontFamily: FONT_FAMILY,
+        fontSize: '22px',
+        color: COLORS.text,
+        stroke: COLORS.bg,
+        strokeThickness: 6,
+        align: 'center',
+      })
+      .setOrigin(0.5);
+    this.uiLayer.add(this.guide);
 
     this.buildPanel = new BuildPanel(this, {
       onChange: (sel) => {
@@ -495,6 +555,7 @@ export class FortressScene extends BaseScene {
     this.uiLayer.add(this.buildPanel.root);
 
     this.heroPanel = new HeroPanel(this, {
+      describe: (hero) => describeTask(this.state, hero, this.raid.isFighting()),
       onCommand: () => {
         // Arming a command closes the build panel so the next tap aims it.
         if (this.buildPanel.isOpen()) this.toggleBuild();
@@ -551,27 +612,39 @@ export class FortressScene extends BaseScene {
         heroes: this.heroWorld.heroes,
         heroSprites: this.heroSprites,
         mapLayer: this.mapLayer,
+        raiderLayer: this.raiderLayer,
         uiLayer: this.uiLayer,
         mapCam: this.mapCam,
         hudText: this.hudText,
         footer: { back, raid, build },
       },
       {
-        onBegin: () => {
+        onWave: () => {
+          this.knownLines.add('raid');
+          keepKnownLine('raid');
           if (this.buildPanel.isOpen()) this.toggleBuild();
           this.arrivalPrompt.hide();
-          this.heroPanel.setWorkEnabled(false);
+          this.syncDuty();
+          this.saveAll();
         },
         onTicked: () => {
-          if (this.heroPanel.isOpen()) this.heroPanel.refresh();
+          this.syncDuty();
         },
         onStructureBroken: () => this.structuresChanged(),
-        onOutcome: () => {
-          this.deselectHero();
-          saveHeroes(this.heroWorld);
-          saveFortress(this.state);
+        onBreak: () => {
+          if (this.raid.isChoosing()) this.deselectHero(); // the cards lie over the panel
+          this.syncDuty();
+          this.saveAll();
         },
-        onEnd: () => this.heroPanel.setWorkEnabled(true),
+        onLootTaken: () => {
+          this.updateHud();
+          this.saveAll();
+        },
+        onRunOver: (result) => {
+          this.deselectHero();
+          this.saveAll();
+          this.goTo('Results', result);
+        },
         syncHeroes: () => this.syncHeroes(),
         updateHud: () => this.updateHud(),
         heroPos: (hero) => this.heroRenderPos(hero),
@@ -599,15 +672,11 @@ export class FortressScene extends BaseScene {
     if (!hasHeroPlace(this.state, this.heroWorld.heroes)) return;
     const hero = acceptArrival(this.heroWorld.recruit);
     if (!hero) return;
-    const { col, row } = this.spiralFreeCell((c, r) =>
-      this.heroWorld.heroes.some((h) => h.col === c && h.row === r)
-    );
-    hero.col = col;
-    hero.row = row;
+    Object.assign(hero, startCell(this.state, this.terrain, this.heroWorld.heroes));
     this.heroWorld.heroes.push(hero);
-    this.heroPanel.setMaySendAway(true);
+    this.syncDuty();
     const sprite = new HeroSprite(this, hero, PAWN_RADIUS, this.heroAppearance.frameFor(hero.id));
-    this.mapLayer.add(sprite);
+    this.heroLayer.add(sprite);
     this.heroSprites.set(hero.id, sprite);
     this.arrivalPrompt.hide();
     this.syncHeroes();
@@ -634,8 +703,26 @@ export class FortressScene extends BaseScene {
 
   private updateHud(): void {
     this.raid.updateHud();
+    this.updateGuide();
     this.buildPanel.setLevel(this.state.level);
     this.buildPanel.setResources(this.state.resources);
+  }
+
+  private updateGuide(): void {
+    const { state } = this;
+    const line = this.raid.isFighting()
+      ? null
+      : dueLine({
+          state,
+          heroes: this.heroWorld.heroes,
+          canRaid: this.raid.canBegin(),
+          breakAfterWave: this.raid.breakAfterWave(),
+          aimsAssist: this.heroPanel.armedCommand() === 'assist',
+          isVeteran: this.isVeteran,
+          known: this.knownLines,
+        });
+    this.guide.setText(line ? FIRST_LINES[line] : '');
+    if (line && line !== 'raid' && isKept(line)) keepKnownLine(line);
   }
 
   private handleLevelUp(): void {
@@ -665,8 +752,8 @@ export class FortressScene extends BaseScene {
   }
 
   private isPointerOverUI(p: Phaser.Input.Pointer): boolean {
-    if (this.raid.isResultOpen()) return true;
     if (p.y < HEADER_BOTTOM || p.y > FOOTER_TOP) return true;
+    if (this.raid.isOverButton(p)) return true;
     if (this.buildPanel.isOpen() && p.y >= PANEL_TOP) return true;
     if (this.heroPanel.isOpen() && p.y >= HERO_PANEL_TOP) return true;
     if (this.arrivalPrompt.isOpen() && p.y >= ARRIVAL_TOP && p.y <= ARRIVAL_BOTTOM) return true;
@@ -684,6 +771,7 @@ export class FortressScene extends BaseScene {
       let changed = false;
       if (this.selection.mode === 'build') {
         changed = placeStructure(this.state, this.terrain, col, row, this.selection.defId);
+        if (changed) playSound(this, 'build');
       } else if (this.selection.mode === 'clear') {
         changed = clearObstacle(this.state, this.terrain, col, row);
         if (changed) this.terrainView.eraseCell(col, row);

@@ -15,17 +15,21 @@
 import { createInitialFortress, type FortressState, indexOf } from './grid';
 import { randomSeed } from './rng';
 
-export const SAVE_KEY = 'fortgion.save.v2';
-/** Previous save key, migrated forward on first load. */
+export const SAVE_KEY = 'fortgion.save.v3';
+/**
+ * Previous save keys, migrated forward on first load. Version 2 is kept after that,
+ * for an older build, or if the new save should ever be unreadable.
+ */
+const SAVE_KEY_V2 = 'fortgion.save.v2';
 const SAVE_KEY_V1 = 'fortgion.save.v1';
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 
 /**
- * One placed structure: `[col, row, structureId]`, or `[col, row, structureId,
- * build]` when it is still under construction (`build` in `[0, 1)`). Completed
- * structures omit the 4th element, so older length-3 saves load unchanged.
+ * One placed structure: `[col, row, structureId]`, then `build` if it is still
+ * under construction (in `[0, 1)`) or damaged, then `damage` if it is damaged.
+ * Version 2 is the same without `damage`, so it loads as it is.
  */
-type PlacedTuple = [number, number, string] | [number, number, string, number];
+type PlacedTuple = [col: number, row: number, id: string, build?: number, damage?: number];
 
 /** Compact on-disk shape. Terrain is regenerated from `seed`, never stored. */
 export interface SaveData {
@@ -46,7 +50,9 @@ export function serialize(state: FortressState): SaveData {
     for (let col = 0; col < state.cols; col++) {
       const cell = state.cells[indexOf(state, col, row)];
       if (!cell) continue;
-      if (cell.build !== undefined && cell.build < 1) {
+      if (cell.damage) {
+        placed.push([col, row, cell.structureId, cell.build ?? 1, cell.damage]);
+      } else if (cell.build !== undefined && cell.build < 1) {
         placed.push([col, row, cell.structureId, cell.build]);
       } else {
         placed.push([col, row, cell.structureId]);
@@ -68,7 +74,7 @@ export function serialize(state: FortressState): SaveData {
 function isValidSave(data: unknown): data is SaveData {
   if (typeof data !== 'object' || data === null) return false;
   const d = data as Record<string, unknown>;
-  if (d.v !== SAVE_VERSION) return false;
+  if (d.v !== SAVE_VERSION && d.v !== 2) return false;
   if (typeof d.cols !== 'number' || typeof d.rows !== 'number') return false;
   if (typeof d.resources !== 'number') return false;
   if (typeof d.level !== 'number' || typeof d.seed !== 'number') return false;
@@ -77,11 +83,12 @@ function isValidSave(data: unknown): data is SaveData {
   return d.placed.every(
     (p) =>
       Array.isArray(p) &&
-      (p.length === 3 || p.length === 4) &&
+      p.length >= 3 &&
+      p.length <= 5 &&
       typeof p[0] === 'number' &&
       typeof p[1] === 'number' &&
       typeof p[2] === 'string' &&
-      (p.length === 3 || (typeof p[3] === 'number' && Number.isFinite(p[3])))
+      p.slice(3).every((n) => typeof n === 'number' && Number.isFinite(n))
   );
 }
 
@@ -103,15 +110,15 @@ export function deserialize(data: unknown): FortressState | null {
     cells: new Array(cols * rows).fill(null),
   };
   for (const tuple of placed) {
-    const [col, row, structureId] = tuple;
+    const [col, row, structureId, build, damage] = tuple;
     if (col < 0 || col >= cols || row < 0 || row >= rows) continue;
     const i = indexOf(state, col, row);
     if (state.cells[i] !== null) continue;
-    const build = tuple.length === 4 ? tuple[3] : undefined;
-    state.cells[i] =
-      build !== undefined && build < 1
-        ? { structureId, build: Math.max(0, build) }
-        : { structureId };
+    state.cells[i] = {
+      structureId,
+      ...(build !== undefined && build < 1 && { build: Math.max(0, build) }),
+      ...(damage !== undefined && damage > 0 && { damage }),
+    };
   }
   return state;
 }
@@ -147,52 +154,51 @@ export function saveFortress(state: FortressState): void {
   }
 }
 
+/** Read a stored save, or `null` if it is broken or of an unknown version. */
+function parseSave(raw: string): FortressState | null {
+  try {
+    return deserialize(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Bring the newest older save forward. The old one goes only once the new one is
+ * really written (or if it was broken), so that a full storage loses nothing.
+ */
+function migrateOlder(): FortressState | null {
+  for (const [key, read] of [
+    [SAVE_KEY_V2, parseSave],
+    [SAVE_KEY_V1, migrateV1],
+  ] as const) {
+    const raw = localStorage.getItem(key);
+    if (raw === null) continue;
+    const state = read(raw);
+    if (state) saveFortress(state);
+    const moved = localStorage.getItem(SAVE_KEY) !== null;
+    if (!state || (moved && key !== SAVE_KEY_V2)) localStorage.removeItem(key);
+    return state;
+  }
+  return null;
+}
+
 /**
  * Load and rebuild the fortress, or `null` when absent. A corrupt or
- * wrong-version save is cleared so it can't brick future loads. A legacy v1
- * save is migrated forward and rewritten as v2.
+ * wrong-version save is cleared so it can't brick future loads, and an older one
+ * steps in if there is one. Older saves are migrated forward.
  */
 export function loadFortress(): FortressState | null {
-  let raw: string | null = null;
   try {
-    raw = localStorage.getItem(SAVE_KEY);
-  } catch {
-    return null;
-  }
-
-  if (raw === null) {
-    // No v2 save — try migrating a legacy v1 save.
-    let v1: string | null = null;
-    try {
-      v1 = localStorage.getItem(SAVE_KEY_V1);
-    } catch {
-      return null;
-    }
-    if (v1 === null) return null;
-    const migrated = migrateV1(v1);
-    try {
-      localStorage.removeItem(SAVE_KEY_V1);
-    } catch {
-      // ignore
-    }
-    if (migrated === null) return null;
-    saveFortress(migrated);
-    return migrated;
-  }
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (raw === null) return migrateOlder();
+    const state = parseSave(raw);
+    if (state) return state;
     clearSave();
-    return null;
+    return migrateOlder();
+  } catch {
+    return null; // storage unavailable
   }
-  const state = deserialize(parsed);
-  if (state === null) {
-    clearSave();
-    return null;
-  }
-  return state;
 }
 
 /** Load the saved fortress, or create a fresh one if none/invalid. */

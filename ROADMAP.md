@@ -42,12 +42,12 @@ loads on a mobile/portrait viewport.
 
 **Done when:** you can navigate the full loop of empty scenes on a phone via touch.
 
-> Note: the current shell scenes are named `HeroBuilder`/`Dungeon`; they are renamed to
-> `Fortress`/`Raid` as the corresponding gameplay lands in Phases 2–4.
+> Note: the shell scenes `HeroBuilder`/`Dungeon` are gone. Raids are played on the
+> `Fortress` map itself, not in a scene of their own.
 
 ---
 
-## Phase 2 — Fortress & build mode
+## Phase 2 — Fortress & build mode ✅ DONE
 
 **Goal:** lay out and develop a stronghold.
 
@@ -90,7 +90,7 @@ reload, and everything persists.
 
 ---
 
-## Phase 4 — Raid combat loop (semi-auto)
+## Phase 4 — Raid combat loop (semi-auto) ✅ DONE
 
 **Goal:** the heart of the game — a single raid wave attacking the fortress.
 
@@ -106,9 +106,14 @@ reload, and everything persists.
 **Done when:** a raid wave plays out against your fortress, the player can tap skills to
 swing the outcome, and it resolves to win or loss (occupation).
 
+> Built: raiders, heroes who fight by themselves, Volley and Rally, win, occupation and
+> withdrawal, guards who shoot beside towers, blows over walls, lasting damage and repair
+> (`src/systems/raid.ts`), morale and fleeing (`src/systems/morale.ts`). Skills of the
+> heroes themselves are still to come.
+
 ---
 
-## Phase 5 — Escalating raids & survival run
+## Phase 5 — Escalating raids & survival run ✅ DONE
 
 **Goal:** turn single raids into a survival run.
 
@@ -120,6 +125,9 @@ swing the outcome, and it resolves to win or loss (occupation).
 
 **Done when:** a full run escalates wave over wave until the fortress is occupied, and a
 survival score is shown.
+
+> Waves and breaks are in `src/systems/waves.ts`, their numbers in `src/data/waves.ts`.
+> The best run has a save of its own (`src/systems/bestRun.ts`).
 
 ---
 

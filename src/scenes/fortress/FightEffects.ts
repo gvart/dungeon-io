@@ -76,6 +76,37 @@ export class FightEffects {
     }
   }
 
+  /** One arrow from a hero at a tower to a raider. */
+  arrow(from: Point, to: Point): void {
+    const arrow = this.drawing(from);
+    arrow.lineStyle(5, HEX.bg, 1).lineBetween(-28, 0, 0, 0);
+    arrow.lineStyle(3, HEX.gold, 1).lineBetween(-28, 0, 0, 0);
+    arrow.setRotation(Math.atan2(to.y - from.y, to.x - from.x));
+    this.scene.tweens.add({
+      targets: arrow,
+      x: to.x,
+      y: to.y,
+      duration: 180,
+      onComplete: () => this.fade(arrow, 200),
+    });
+  }
+
+  /** A spear that grows from a hero over a wall to a raider, and goes back. */
+  thrust(from: Point, to: Point): void {
+    const reach = Math.hypot(to.x - from.x, to.y - from.y);
+    const spear = this.drawing(from);
+    spear.lineStyle(7, HEX.bg, 1).lineBetween(0, 0, reach, 0);
+    spear.lineStyle(4, HEX.gold, 1).lineBetween(0, 0, reach, 0);
+    spear.setRotation(Math.atan2(to.y - from.y, to.x - from.x));
+    this.scene.tweens.add({
+      targets: spear,
+      scaleX: { from: 0.2, to: 1 },
+      duration: 110,
+      yoyo: true,
+      onComplete: () => spear.destroy(),
+    });
+  }
+
   /** A ring of fresh courage around each hero. */
   rally(heroes: readonly Point[]): void {
     for (const hero of heroes) {

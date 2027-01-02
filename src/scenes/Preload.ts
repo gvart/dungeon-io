@@ -1,12 +1,15 @@
 import Phaser from 'phaser';
 import { GAME_HEIGHT, GAME_WIDTH } from '../dimensions';
 import { COLORS, FONT, FONT_FAMILY, HEX, TEX, TERRAIN_FILES } from '../ui/theme';
+import { SOUND_IDS } from '../data/sounds';
 import { STRUCTURES } from '../data/structures';
+import { soundKey } from '../ui/sounds';
 
 const UI = 'assets/ui';
 const STRUCT = 'assets/structures';
 const TILES = 'assets/tiles';
 const CHARS = 'assets/characters';
+const SOUND = 'assets/sounds';
 
 /**
  * Loads UI art + waits for the bundled font, showing a simple progress bar.
@@ -70,6 +73,8 @@ export class PreloadScene extends Phaser.Scene {
     for (const [key, file] of Object.entries(TERRAIN_FILES)) {
       this.load.image(key, `${TILES}/${file}`);
     }
+
+    for (const id of SOUND_IDS) this.load.audio(soundKey(id), `${SOUND}/${id}.mp3`);
 
     // Hero pawn spritesheet (Kenney "Roguelike Characters", CC0 — 16×16 tiles
     // with 1px spacing). Optional: if absent, the loaderror handler fires and

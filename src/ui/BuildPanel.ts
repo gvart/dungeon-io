@@ -42,6 +42,10 @@ export class BuildPanel {
   readonly root: Phaser.GameObjects.Container;
   private readonly chips = new Map<string, Chip>();
   private readonly levelChip: Chip;
+  /** What the chosen structure is for, or what a locked one needs. */
+  private readonly purpose: Phaser.GameObjects.Text;
+  /** A locked structure the player asked about. */
+  private askedLocked: string | null = null;
   private selection: BuildSelection = { mode: 'none' };
   private opened = false;
   private level = 1;
@@ -104,10 +108,22 @@ export class BuildPanel {
         title: item.title,
         sub: '',
         onTap: () => this.select(item.id, cfg.onChange),
+        onRefused: () => this.explainLocked(item.id, cfg.onChange),
       });
       this.chips.set(item.id, chip);
       this.root.add(chip);
     });
+
+    this.purpose = scene.add
+      .text(scene.scale.width / 2, PANEL_TOP + 336, '', {
+        fontFamily: FONT_FAMILY,
+        fontSize: '22px',
+        color: COLORS.text,
+        align: 'center',
+        wordWrap: { width: PANEL_W - 48 },
+      })
+      .setOrigin(0.5);
+    this.root.add(this.purpose);
 
     this.refresh();
   }
@@ -130,6 +146,7 @@ export class BuildPanel {
     this.opened = false;
     this.root.setVisible(false);
     this.selection = { mode: 'none' };
+    this.askedLocked = null;
     this.refreshSelected();
   }
 
@@ -156,8 +173,26 @@ export class BuildPanel {
           : { mode: 'build', defId: id };
     // Tapping the active chip clears the selection.
     this.selection = this.isActive(id) ? { mode: 'none' } : next;
+    this.askedLocked = null;
     this.refreshSelected();
     onChange(this.selection);
+  }
+
+  /** A tap on a locked structure says what it needs, and puts the tool in hand away. */
+  private explainLocked(id: string, onChange: (s: BuildSelection) => void): void {
+    this.selection = { mode: 'none' };
+    this.askedLocked = id;
+    this.refreshSelected();
+    onChange(this.selection);
+  }
+
+  private purposeText(): string {
+    const id = this.selection.mode === 'build' ? this.selection.defId : this.askedLocked;
+    const def = id === null ? undefined : getStructure(id);
+    if (!def) return '';
+    return this.level < def.requiredLevel
+      ? `Needs level ${def.requiredLevel}. ${def.desc}`
+      : def.desc;
   }
 
   private isActive(id: string): boolean {
@@ -201,5 +236,6 @@ export class BuildPanel {
 
   private refreshSelected(): void {
     for (const [id, chip] of this.chips) chip.setSelected(this.isActive(id));
+    this.purpose.setText(this.purposeText());
   }
 }

@@ -33,6 +33,9 @@ export const HEX = {
   // The ground beyond the edge of the fortress map.
   outland: 0x1f4a35,
   heroHealth: 0x5fd068,
+  heroMorale: 0x6fb7ff,
+  rare: 0x4f9dff,
+  epic: 0xb56bff,
   raiderHealth: 0xe8503a,
   text: 0xe8ecf1,
   // Multiplied into the plate of a disabled button.
