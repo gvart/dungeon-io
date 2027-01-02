@@ -644,6 +644,15 @@ describe('striking over a wall', () => {
     expect(events.filter((e) => e.type === 'arrowShot')).toHaveLength(1);
   });
 
+  it('is chosen over a long way around an open wall', () => {
+    const wall = [3, 4, 5, 6, 7, 8, 9, 10, 11].map((col) => ({ col, row: AT.row - 2 }));
+    const { state, terrain, own, raid } = wallField({ col: AT.col, row: AT.row - 3 }, wall);
+    const events = run(raid, state, terrain, 3000);
+    expect(struck(events)).toBeGreaterThan(0);
+    expect([own.col, own.row]).toEqual([AT.col, AT.row - 1]);
+    expect(raid.fighters[0].hp).toBe(raid.fighters[0].maxHp);
+  });
+
   it('brings heroes in a closed ring to the wall the raider is at, unhurt', () => {
     const ring = [-2, -1, 0, 1, 2]
       .flatMap((dr) => [-2, -1, 0, 1, 2].map((dc) => ({ dc, dr })))

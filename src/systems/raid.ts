@@ -25,7 +25,7 @@
  * - A guard whose post is beside a finished tower goes there and stays, and shoots
  *   the nearest raider in range.
  * - Heroes strike over a finished wall or gate at a raider on its other side, and
- *   go to such a place when there is no way to the raider.
+ *   go to such a place when it is nearer than the raider's side.
  * - The player's fortress skills (`castSkill`) act between two ticks.
  */
 
@@ -383,8 +383,10 @@ function nextCell(
   };
   for (const r of candidates) {
     const at = indexOf(state, r.col, r.row);
-    const goal = steps[at] < Infinity ? at : strikeOverCell(state, steps, r);
-    const next = goal === null ? null : toward(goal);
+    const over = strikeOverCell(state, steps, r);
+    // Wherever the hero can strike sooner: one step before the raider, or over a wall.
+    const goal = over !== null && steps[over] < steps[at] - 1 ? over : at;
+    const next = steps[goal] < Infinity ? toward(goal) : null;
     if (next !== null) return next;
   }
   if (!gathers) return null;
